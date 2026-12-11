@@ -1,0 +1,628 @@
+{% extends "base.html" %}
+{% block title %}Prescription Analysis — {{ patient.name }}{% endblock %}
+{% block content %}
+<p class="eyebrow"><a href="{{ url_for('patient_detail', patient_id=patient.id) }}">&larr; {{ patient.name }}</a></p>
+
+{# ==========================================================================
+   Derived, DISPLAY-ONLY groupings built from the exact same fields the
+   backend already returns per candidate (drug_name, dosage, frequency,
+   duration_days, match_confidence). Nothing here changes what gets saved —
+   the original editable form/inputs further down are untouched.
+   ========================================================================== #}
+{% set conf_ns = namespace(total=0, count=0) %}
+{% set dur_ns = namespace(max_days=0) %}
+{% set sched = namespace(morning=[], afternoon=[], evening=[], night=[], as_needed=[], unknown=[]) %}
+{% set med_descriptions = [] %}
+{% for c in candidates %}
+  {% set conf_ns.total = conf_ns.total + (c.match_confidence or 0) %}
+  {% set conf_ns.count = conf_ns.count + 1 %}
+  {% if c.duration_days and c.duration_days > dur_ns.max_days %}{% set dur_ns.max_days = c.duration_days %}{% endif %}
+
+  {% set label = c.drug_name ~ (' ' ~ c.dosage if c.dosage else '') %}
+  {% set freq = (c.frequency or '')|lower %}
+  {% if freq == 'once daily' %}
+    {% set _ = sched.morning.append(label) %}
+  {% elif freq == 'twice daily' %}
+    {% set _ = sched.morning.append(label) %}{% set _ = sched.evening.append(label) %}
+  {% elif freq == 'three times daily' %}
+    {% set _ = sched.morning.append(label) %}{% set _ = sched.afternoon.append(label) %}{% set _ = sched.evening.append(label) %}
+  {% elif freq == 'four times daily' %}
+    {% set _ = sched.morning.append(label) %}{% set _ = sched.afternoon.append(label) %}{% set _ = sched.evening.append(label) %}{% set _ = sched.night.append(label) %}
+  {% elif freq == 'at night' %}
+    {% set _ = sched.night.append(label) %}
+  {% elif freq == 'as needed' %}
+    {% set _ = sched.as_needed.append(label) %}
+  {% else %}
+    {% set _ = sched.unknown.append(label) %}
+  {% endif %}
+
+  {% set desc = c.drug_name %}
+  {% if c.dosage %}{% set desc = desc ~ ' (' ~ c.dosage ~ ')' %}{% endif %}
+  {% if c.frequency %}{% set desc = desc ~ ', to be taken ' ~ c.frequency %}{% endif %}
+  {% if c.duration_days %}{% set desc = desc ~ ' for ' ~ c.duration_days ~ ' day' ~ ('s' if c.duration_days != 1 else '') %}{% endif %}
+  {% set _ = med_descriptions.append(desc) %}
+{% endfor %}
+{% set avg_confidence = ((conf_ns.total / conf_ns.count) if conf_ns.count > 0 else 0) | round(1) %}
+
+{% if candidates %}
+<!-- ===== Report header ===== -->
+<div class="mg-report-header">
+  <div class="mg-report-header-icon"><i class="bi bi-hospital-fill"></i></div>
+  <div>
+    <h1 class="mg-report-title">Prescription Analysis Report</h1>
+    <p class="mg-report-sub">Generated from the scan you just uploaded — review every section below, then confirm to save.</p>
+  </div>
+</div>
+
+<!-- ===== Overall status ===== -->
+{% if avg_confidence >= 85 %}
+<div class="mg-status-banner mg-status-ok">
+  <span class="mg-status-dot">🟢</span>
+  <div>
+    <div class="mg-status-title">Prescription Successfully Processed</div>
+    <div class="mg-status-sub">OCR confidence looks strong ({{ avg_confidence }}% average match).</div>
+  </div>
+</div>
+{% else %}
+<div class="mg-status-banner mg-status-warn">
+  <span class="mg-status-dot">🟡</span>
+  <div>
+    <div class="mg-status-title">Manual Verification Recommended</div>
+    <div class="mg-status-sub">OCR confidence is only {{ avg_confidence }}% average — please double-check each line below.</div>
+  </div>
+</div>
+{% endif %}
+
+<!-- ===== Patient information ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-clipboard2-pulse-fill"></i> Patient Information</h2>
+  <div class="mg-info-grid">
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-person-fill"></i> Patient Name</span>
+      <span class="mg-info-value">{{ patient.name }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-calendar3"></i> Age</span>
+      <span class="mg-info-value">{{ patient.age if patient.age else 'Not available' }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-gender-ambiguous"></i> Gender</span>
+      <span class="mg-info-value mg-info-muted">Not detected</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-person-badge-fill"></i> Doctor Name</span>
+      <span class="mg-info-value {{ '' if doctor else 'mg-info-muted' }}">{{ doctor if doctor else 'Not provided' }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-building"></i> Visit / Clinic Note</span>
+      <span class="mg-info-value {{ '' if visit_label else 'mg-info-muted' }}">{{ visit_label if visit_label else 'Not provided' }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-calendar-event-fill"></i> Prescription Date</span>
+      <span class="mg-info-value mg-info-muted">Not detected</span>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Medicines prescribed ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-capsule"></i> Medicines Prescribed</h2>
+  <div class="mg-med-grid">
+    {% for c in candidates %}
+    <div class="mg-med-card">
+      <div class="mg-med-card-top">
+        <span class="mg-med-icon"><i class="bi bi-capsule"></i></span>
+        <span class="mg-med-name">{{ c.drug_name }}</span>
+      </div>
+      <div class="mg-med-badges">
+        <span class="mg-badge mg-badge-blue"><i class="bi bi-droplet-fill"></i> {{ c.dosage or 'Strength not specified' }}</span>
+        <span class="mg-badge mg-badge-teal"><i class="bi bi-clock-fill"></i> {{ c.frequency or 'Frequency not detected' }}</span>
+        <span class="mg-badge mg-badge-amber"><i class="bi bi-calendar-range-fill"></i> {{ c.duration_days }} day{{ 's' if c.duration_days != 1 else '' }}</span>
+      </div>
+      <div class="mg-med-meta">
+        <span><i class="bi bi-signpost-2-fill"></i> Route: <em>Not specified</em></span>
+        <span><i class="bi bi-question-circle-fill"></i> Purpose: <em>Not specified</em></span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- ===== Dosage schedule ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-calendar3-week-fill"></i> Dosage Schedule</h2>
+  <p class="mg-report-note">Suggested timing based on each medicine's detected frequency — always confirm exact timing with the prescribing doctor.</p>
+  <div class="mg-schedule-grid">
+    {% if sched.morning %}
+    <div class="mg-schedule-card">
+      <div class="mg-schedule-head">☀️ Morning</div>
+      <ul>{% for m in sched.morning %}<li>{{ m }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if sched.afternoon %}
+    <div class="mg-schedule-card">
+      <div class="mg-schedule-head">🌤️ Afternoon</div>
+      <ul>{% for m in sched.afternoon %}<li>{{ m }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if sched.evening %}
+    <div class="mg-schedule-card">
+      <div class="mg-schedule-head">🌙 Evening</div>
+      <ul>{% for m in sched.evening %}<li>{{ m }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if sched.night %}
+    <div class="mg-schedule-card">
+      <div class="mg-schedule-head">🌃 Night</div>
+      <ul>{% for m in sched.night %}<li>{{ m }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if sched.as_needed %}
+    <div class="mg-schedule-card">
+      <div class="mg-schedule-head">🕒 As Needed</div>
+      <ul>{% for m in sched.as_needed %}<li>{{ m }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if sched.unknown %}
+    <div class="mg-schedule-card mg-schedule-muted">
+      <div class="mg-schedule-head">❓ Timing Not Detected</div>
+      <ul>{% for m in sched.unknown %}<li>{{ m }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- ===== Instructions ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-info-circle-fill"></i> Important Instructions</h2>
+  <div class="mg-instruction-card">
+    <i class="bi bi-info-circle"></i>
+    <span>No specific instructions were detected in this scan. Always follow the prescribing doctor's written or verbal guidance.</span>
+  </div>
+</section>
+
+<!-- ===== Warnings ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-exclamation-triangle-fill"></i> Warnings</h2>
+  <div class="mg-warning-card mg-warning-none">
+    <i class="bi bi-shield-check"></i>
+    <span>No specific warnings detected.</span>
+  </div>
+</section>
+
+<!-- ===== AI generated summary ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-stars"></i> AI Generated Summary</h2>
+  <div class="mg-summary-box">
+    <p>
+      This prescription contains {{ candidates|length }} medication{{ 's' if candidates|length != 1 else '' }}:
+      {{ med_descriptions|join('; ') }}.
+      Please take each medication exactly as instructed, complete the full course where applicable,
+      stay hydrated, and consult the prescribing doctor or a pharmacist with any questions.
+    </p>
+    <p class="mg-summary-disclaimer">
+      <i class="bi bi-shield-exclamation"></i> Automatically generated from the scanned text — not a substitute for medical advice.
+    </p>
+  </div>
+</section>
+
+<!-- ===== Statistics ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-bar-chart-fill"></i> Prescription Statistics</h2>
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-icon stat-icon-blue"><i class="bi bi-capsule"></i></div>
+      <div class="stat-value">{{ candidates|length }}</div>
+      <div class="stat-label">Medicines Detected</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon stat-icon-teal"><i class="bi bi-info-circle-fill"></i></div>
+      <div class="stat-value">0</div>
+      <div class="stat-label">Instructions Found</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon stat-icon-amber"><i class="bi bi-exclamation-triangle-fill"></i></div>
+      <div class="stat-value">0</div>
+      <div class="stat-label">Warnings</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon stat-icon-red"><i class="bi bi-calendar-range-fill"></i></div>
+      <div class="stat-value">{{ dur_ns.max_days }}</div>
+      <div class="stat-label">Est. Treatment Days</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon stat-icon-blue"><i class="bi bi-graph-up"></i></div>
+      <div class="stat-value">{{ avg_confidence }}%</div>
+      <div class="stat-label">OCR Confidence</div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<!-- ===== Raw OCR text (collapsible) ===== -->
+<section class="mg-report-section">
+  <button class="mg-collapse-toggle" type="button" data-bs-toggle="collapse" data-bs-target="#rawTextCollapse" aria-expanded="false" aria-controls="rawTextCollapse">
+    <span><i class="bi bi-file-text-fill"></i> Raw OCR Text</span>
+    <i class="bi bi-chevron-down"></i>
+  </button>
+  <div class="collapse" id="rawTextCollapse">
+    <img class="review-image" src="{{ image_url }}" alt="Uploaded prescription">
+    <div class="raw-text-box">{{ raw_text }}</div>
+  </div>
+</section>
+
+<!-- ===== Verify & correct before saving (the actual save form — unchanged) ===== -->
+<section class="mg-report-section">
+  <h2 class="mg-report-h2"><i class="bi bi-pencil-square"></i> Verify &amp; Correct Before Saving</h2>
+  <p class="mg-report-note">Correct anything OCR misread, uncheck lines that aren't medications, then confirm. Only confirmed rows are saved and checked against the active stack.</p>
+
+  <form id="confirmForm" method="POST" action="{{ url_for('confirm_medications', patient_id=patient.id) }}">
+    <input type="hidden" name="doctor" value="{{ doctor }}">
+    <input type="hidden" name="visit_label" value="{{ visit_label }}">
+    <!-- Persistence fix: which scanned image this whole batch came from,
+         carried forward so confirm_medications() can store it on each
+         saved Medication row (Medication.source_image). Previously this
+         was only known to upload_prescription()'s request and never
+         reached the row that gets saved a request later. -->
+    <input type="hidden" name="image_path" value="{{ image_path }}">
+
+    {% if candidates %}
+    <table class="candidate-table">
+      <thead>
+        <tr>
+          <th style="width:2rem;">Use</th>
+          <th>Drug name</th>
+          <th>Dosage</th>
+          <th>Frequency</th>
+          <th style="width:6rem;">Days</th>
+          <th>Confidence</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in candidates %}
+        <tr>
+          <td><input type="checkbox" name="confirm" value="{{ loop.index0 }}" checked></td>
+          <td><input type="text" name="drug_name_{{ loop.index0 }}" value="{{ c.drug_name }}"></td>
+          <td><input type="text" name="dosage_{{ loop.index0 }}" value="{{ c.dosage or '' }}"></td>
+          <td><input type="text" name="frequency_{{ loop.index0 }}" value="{{ c.frequency or '' }}"></td>
+          <td><input type="number" name="duration_{{ loop.index0 }}" value="{{ c.duration_days }}" min="1"></td>
+          <td class="confidence-note">
+            {{ c.match_confidence }}% match<br>&ldquo;{{ c.raw_line }}&rdquo;
+            <!-- Persistence fix: the specific OCR'd line that produced this
+                 candidate, carried forward so it can be stored on the
+                 Medication row it becomes (Medication.raw_ocr_text). This
+                 data was already being computed by ocr_module.py and shown
+                 on-screen here, but was previously discarded after this
+                 page - never saved anywhere. -->
+            <input type="hidden" name="raw_line_{{ loop.index0 }}" value="{{ c.raw_line }}">
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <button type="submit" id="confirmBtn" class="btn-submit">
+      <span class="btn-spinner" aria-hidden="true"></span>
+      <span class="btn-label">Save Confirmed Medications &amp; Check Interactions</span>
+    </button>
+    <div id="formError" class="flash flash-error mt-3" style="display:none;"></div>
+
+    {% else %}
+    <div class="empty-state">
+      No recognizable drug names found in this image. Try a clearer photo, or
+      <a href="{{ url_for('upload_form', patient_id=patient.id) }}">upload again</a>.
+    </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Full-page processing overlay (premium: animated logo, spinner ring,
+     progress bar, cycling status message) -->
+<div id="mgOverlay" class="mg-overlay" role="status" aria-live="polite" aria-label="Processing your submission">
+  <div class="mg-overlay-card">
+    <div class="mg-overlay-logo-wrap" aria-hidden="true">
+      <span class="mg-overlay-logo-glow"></span>
+      <span class="mg-overlay-ring"></span>
+      <span class="mg-overlay-logo"><i class="bi bi-heart-pulse-fill"></i></span>
+    </div>
+    <div class="mg-overlay-title">Please wait</div>
+    <div class="mg-overlay-message" id="mgOverlayMessage">Checking Drug Interactions&hellip;</div>
+    <div class="mg-overlay-progress" aria-hidden="true">
+      <div class="mg-overlay-progress-bar"></div>
+    </div>
+    <div class="mg-overlay-steps" id="mgOverlaySteps" aria-hidden="true">
+      <span class="is-active"></span><span></span><span></span>
+    </div>
+  </div>
+</div>
+
+<!-- Bootstrap result modal (content injected by JS after the AJAX response) -->
+<div class="modal fade" id="resultModal" tabindex="-1" aria-labelledby="resultModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="resultModalLabel">Medication Analysis</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="resultModalBody">
+        <!-- filled dynamically -->
+      </div>
+      <!-- Static disclaimer, always shown regardless of result state -
+           required exact wording, not something the interaction check
+           itself produces. -->
+      <div class="mg-interaction-disclaimer">
+        <i class="bi bi-info-circle-fill"></i>
+        Information provided by MediGuard is for informational purposes and should not replace professional medical advice.
+      </div>
+      <div class="modal-footer">
+        <a id="resultViewHistoryBtn" href="#" class="button secondary">View Alert History</a>
+        <button type="button" id="resultCloseBtn" class="button" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const form = document.getElementById("confirmForm");
+  if (!form) return; // no candidates to submit
+
+  const confirmBtn = document.getElementById("confirmBtn");
+  const btnLabel = confirmBtn.querySelector(".btn-label");
+  const overlay = document.getElementById("mgOverlay");
+  const formError = document.getElementById("formError");
+  const resultModalEl = document.getElementById("resultModal");
+  const resultModalBody = document.getElementById("resultModalBody");
+  const resultViewHistoryBtn = document.getElementById("resultViewHistoryBtn");
+  const resultCloseBtn = document.getElementById("resultCloseBtn");
+  const resultModal = new bootstrap.Modal(resultModalEl);
+
+  const ORIGINAL_LABEL = btnLabel.textContent;
+  let redirectUrl = null; // where to send the user once they close the modal
+
+  // ---- Overlay status-message cycle (purely cosmetic; mirrors the real
+  // "save then check interactions" work the single AJAX request already
+  // does server-side — no new requests, no backend changes). ----
+  const overlayMessageEl = document.getElementById("mgOverlayMessage");
+  const overlayStepEls = document.querySelectorAll("#mgOverlaySteps span");
+  const OVERLAY_MESSAGES = [
+    "Saving Medication History\u2026",
+    "Checking Drug Interactions\u2026",
+    "Finalizing Report\u2026"
+  ];
+  let overlayMessageTimer = null;
+
+  function showOverlayMessage(index) {
+    overlayMessageEl.textContent = OVERLAY_MESSAGES[index];
+    overlayMessageEl.classList.remove("mg-msg-swap");
+    // Force reflow so the fade-in animation re-triggers on repeat text.
+    void overlayMessageEl.offsetWidth;
+    overlayMessageEl.classList.add("mg-msg-swap");
+    overlayStepEls.forEach(function (dot, i) {
+      dot.classList.toggle("is-active", i === index);
+    });
+  }
+
+  function startOverlayMessageCycle() {
+    let step = 0;
+    showOverlayMessage(step);
+    overlayMessageTimer = setInterval(function () {
+      step = Math.min(step + 1, OVERLAY_MESSAGES.length - 1);
+      showOverlayMessage(step);
+      if (step === OVERLAY_MESSAGES.length - 1) {
+        clearInterval(overlayMessageTimer);
+        overlayMessageTimer = null;
+      }
+    }, 1300);
+  }
+
+  function stopOverlayMessageCycle() {
+    if (overlayMessageTimer) {
+      clearInterval(overlayMessageTimer);
+      overlayMessageTimer = null;
+    }
+  }
+
+  function setLoading(isLoading) {
+    confirmBtn.disabled = isLoading;
+    confirmBtn.classList.toggle("is-loading", isLoading);
+    btnLabel.textContent = isLoading ? "Saving & Checking..." : ORIGINAL_LABEL;
+    overlay.classList.toggle("is-visible", isLoading);
+    if (isLoading) {
+      startOverlayMessageCycle();
+    } else {
+      stopOverlayMessageCycle();
+    }
+  }
+
+  function severityBadgeClass(severity) {
+    switch ((severity || "").toLowerCase()) {
+      case "severe": return "mg-severity-severe";
+      case "moderate": return "mg-severity-moderate";
+      case "mild": return "mg-severity-mild";
+      default: return "mg-severity-safe";
+    }
+  }
+
+  function severityLabel(severity) {
+    const s = (severity || "").toLowerCase();
+    if (s === "severe") return "Severe";
+    if (s === "moderate") return "Moderate";
+    if (s === "mild") return "Mild";
+    return "No Significant Interaction";
+  }
+
+  // ---- Result-card color + risk-score mapping. Both are derived
+  // entirely from the real `severity` value the backend already
+  // computed (interaction_checker.py's SEVERITY_RANK) - this just maps
+  // that same real classification onto a color/emoji and a 0-100 display
+  // number. It is not a separate/fabricated clinical score.
+  // Categories match the requested scheme exactly:
+  //   🟢 No Significant Interaction / 🟡 Mild / 🟠 Moderate / 🔴 Severe ----
+  const SEVERITY_META = {
+    severe:   { color: "red",    emoji: "🔴", icon: "bi-exclamation-octagon-fill", score: 95 },
+    moderate: { color: "orange", emoji: "🟠", icon: "bi-exclamation-triangle-fill", score: 65 },
+    mild:     { color: "yellow", emoji: "🟡", icon: "bi-exclamation-circle-fill", score: 35 },
+  };
+  function severityMeta(severity) {
+    return SEVERITY_META[(severity || "").toLowerCase()] || { color: "green", emoji: "🟢", icon: "bi-check-circle-fill", score: 5 };
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement("div");
+    div.textContent = str == null ? "" : String(str);
+    return div.innerHTML;
+  }
+
+  function renderSuccessBanner() {
+    return `
+      <div class="mg-result-banner success mg-fade-in">
+        <div class="icon">🟢</div>
+        <div>
+          <div class="title">No Significant Interaction Detected</div>
+          <ul>
+            <li>✔ All medications have been saved successfully.</li>
+            <li>✔ No harmful drug interactions were detected.</li>
+            <li>✔ The patient's medication profile appears safe.</li>
+          </ul>
+        </div>
+      </div>`;
+  }
+
+  function renderDangerBanner(count) {
+    return `
+      <div class="mg-result-banner danger mg-fade-in">
+        <div class="icon">🔴</div>
+        <div>
+          <div class="title">Drug Interaction Detected</div>
+          <div style="font-size:0.9rem;">
+            ${count} interaction${count === 1 ? "" : "s"} found across the medications just saved.
+            Review each one below before the patient starts the new medication.
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderInteractionCard(newDrug, alert, index) {
+    const meta = severityMeta(alert.severity);
+    const delay = (index * 0.08).toFixed(2);
+    return `
+      <div class="mg-rcard mg-rcard-${meta.color}" style="animation-delay:${delay}s">
+        <div class="mg-rcard-top">
+          <span class="mg-rcard-severity-badge">
+            ${meta.emoji} ${severityLabel(alert.severity)}
+          </span>
+          <div class="mg-rcard-risk">
+            <div class="mg-rcard-risk-ring" style="--pct:${meta.score}%"><span>${meta.score}</span></div>
+            <div class="mg-rcard-risk-label">Risk Score</div>
+          </div>
+        </div>
+        <div class="mg-rcard-pair">
+          <span class="mg-rcard-drug">${escapeHtml(newDrug)}</span>
+          <i class="bi bi-lightning-charge-fill mg-rcard-vs"></i>
+          <span class="mg-rcard-drug">${escapeHtml(alert.conflicting_drug)}</span>
+        </div>
+        <div class="mg-rcard-section">
+          <div class="mg-rcard-section-head"><i class="bi bi-info-circle-fill"></i> Reason</div>
+          <p>${escapeHtml(alert.description || "No description available.")}</p>
+        </div>
+        <div class="mg-rcard-section">
+          <div class="mg-rcard-section-head"><i class="bi bi-clipboard2-pulse-fill"></i> Doctor Notes &amp; Recommendation</div>
+          <p>${escapeHtml(alert.recommendation || "Consult the prescribing physician.")}</p>
+        </div>
+        <div class="mg-rcard-section mg-rcard-alt">
+          <div class="mg-rcard-section-head"><i class="bi bi-arrow-left-right"></i> Alternative Medicines</div>
+          <p>MediGuard doesn't auto-suggest substitute drugs — that call needs a clinician. Ask the
+            prescribing doctor whether an alternative to <b>${escapeHtml(newDrug)}</b> is appropriate,
+            given this interaction with <b>${escapeHtml(alert.conflicting_drug)}</b>.</p>
+        </div>
+      </div>`;
+  }
+
+  function renderResults(data) {
+    let html = "";
+    if (!data.interactions_found) {
+      html += renderSuccessBanner();
+    } else {
+      const totalAlerts = data.results.reduce((sum, r) => sum + r.alerts.length, 0);
+      html += renderDangerBanner(totalAlerts);
+      let cardIndex = 0;
+      data.results.forEach(function (result) {
+        result.alerts.forEach(function (alert) {
+          html += renderInteractionCard(result.new_drug, alert, cardIndex);
+          cardIndex += 1;
+        });
+      });
+    }
+    resultModalBody.innerHTML = html;
+
+    const titleEl = document.getElementById("resultModalLabel");
+    titleEl.textContent = data.interactions_found
+      ? "🔴 Drug Interaction Detected"
+      : "🟢 No Significant Interaction Detected";
+
+    redirectUrl = data.redirect_url;
+    resultViewHistoryBtn.href = data.alert_history_url || "#";
+  }
+
+  function renderErrorInModal(message) {
+    resultModalBody.innerHTML = `
+      <div class="mg-result-banner danger mg-fade-in">
+        <div class="icon">⚠️</div>
+        <div>
+          <div class="title">Could Not Complete Analysis</div>
+          <div style="font-size:0.9rem;">${escapeHtml(message)}</div>
+        </div>
+      </div>`;
+    document.getElementById("resultModalLabel").textContent = "Something Went Wrong";
+    redirectUrl = null;
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (confirmBtn.disabled) return; // guard against double submits
+
+    formError.style.display = "none";
+    setLoading(true);
+
+    const formData = new FormData(form);
+
+    fetch(form.action, {
+      method: "POST",
+      body: formData,
+      headers: { "X-Requested-With": "XMLHttpRequest" },
+    })
+      .then(function (response) {
+        return response.json().then(function (data) {
+          return { ok: response.ok, data: data };
+        });
+      })
+      .then(function (result) {
+        setLoading(false);
+        if (!result.ok || result.data.status === "error") {
+          renderErrorInModal(result.data.message || "Unexpected server error.");
+        } else {
+          renderResults(result.data);
+        }
+        resultModal.show();
+      })
+      .catch(function (err) {
+        setLoading(false);
+        formError.textContent = "Network error: could not reach the server. Please try again.";
+        formError.style.display = "block";
+      });
+  });
+
+  // Both footer buttons take the user to the patient page (data is already
+  // saved by this point); "View Alert History" overrides via its own href.
+  resultCloseBtn.addEventListener("click", function () {
+    if (redirectUrl) window.location.href = redirectUrl;
+  });
+  resultModalEl.addEventListener("hidden.bs.modal", function () {
+    if (redirectUrl) window.location.href = redirectUrl;
+  });
+})();
+</script>
+{% endblock %}

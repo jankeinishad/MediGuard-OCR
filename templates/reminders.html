@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% block title %}Medication Reminders — {{ patient.name }} — MediGuard{% endblock %}
+{% block body_class %}mg-dashboard-wide{% endblock %}
+{% block content %}
+
+<div class="mg-page-header">
+  <div class="mg-page-header-main">
+    <div class="mg-page-icon"><i class="bi bi-alarm-fill"></i></div>
+    <div>
+      <p class="eyebrow"><a href="{{ url_for('patient_detail', patient_id=patient.id) }}">&larr; {{ patient.name }}</a></p>
+      <h1>Medication Reminders</h1>
+      <p class="mg-page-meta"><i class="bi bi-calendar3"></i> {{ today.strftime('%A, %B %d, %Y') }}</p>
+    </div>
+  </div>
+  <div class="mg-page-actions">
+    <a class="button secondary" href="{{ url_for('patient_detail', patient_id=patient.id) }}"><i class="bi bi-capsule"></i> Medication stack</a>
+    <a class="button secondary" href="{{ url_for('patient_reports', patient_id=patient.id) }}"><i class="bi bi-bar-chart-fill"></i> Reports</a>
+  </div>
+</div>
+
+{% if not has_real_data %}
+<div class="mg-rem-demo-banner">
+  <i class="bi bi-info-circle-fill"></i>
+  <span><b>{{ patient.name }}</b> has no active medications on file yet, so the timeline below shows
+    professional demo reminders as a preview of how this page looks once prescriptions are scanned in.</span>
+</div>
+{% set today_items = [
+  {'drug_name': 'Metformin', 'dosage': '500mg', 'frequency': 'twice daily', 'slot_label': 'Morning', 'time_label': '8:00 AM', 'is_upcoming': false},
+  {'drug_name': 'Atorvastatin', 'dosage': '10mg', 'frequency': 'once daily', 'slot_label': 'Evening', 'time_label': '8:00 PM', 'is_upcoming': true},
+  {'drug_name': 'Metformin', 'dosage': '500mg', 'frequency': 'twice daily', 'slot_label': 'Evening', 'time_label': '6:00 PM', 'is_upcoming': true},
+] %}
+{% set upcoming_items = [
+  {'drug_name': 'Atorvastatin', 'dosage': '10mg', 'frequency': 'once daily', 'slot_label': 'Evening', 'time_label': '8:00 PM'},
+  {'drug_name': 'Metformin', 'dosage': '500mg', 'frequency': 'twice daily', 'slot_label': 'Evening', 'time_label': '6:00 PM'},
+] %}
+{% set completed_items = [
+  {'drug_name': 'Metformin', 'dosage': '500mg', 'frequency': 'twice daily', 'slot_label': 'Morning', 'time_label': '8:00 AM'},
+  {'drug_name': 'Amoxicillin', 'dosage': '250mg', 'frequency': 'three times daily', 'slot_label': 'Afternoon', 'time_label': '2:00 PM'},
+] %}
+{% set missed_items = [
+  {'drug_name': 'Cetirizine', 'dosage': '10mg', 'frequency': 'once daily', 'expiry_date': yesterday},
+] %}
+{% endif %}
+
+<!-- ===== Summary strip ===== -->
+<div class="mg-rem-section-grid">
+  <div class="mg-rem-summary-card mg-rem-summary-today">
+    <div class="mg-rem-summary-icon"><i class="bi bi-sun-fill"></i></div>
+    <div>
+      <div class="mg-rem-summary-value">{{ today_items|length }}</div>
+      <div class="mg-rem-summary-label">Today's Medicines</div>
+    </div>
+  </div>
+  <div class="mg-rem-summary-card mg-rem-summary-upcoming">
+    <div class="mg-rem-summary-icon"><i class="bi bi-hourglass-split"></i></div>
+    <div>
+      <div class="mg-rem-summary-value">{{ upcoming_items|length }}</div>
+      <div class="mg-rem-summary-label">Upcoming</div>
+    </div>
+  </div>
+  <div class="mg-rem-summary-card mg-rem-summary-completed">
+    <div class="mg-rem-summary-icon"><i class="bi bi-check-circle-fill"></i></div>
+    <div>
+      <div class="mg-rem-summary-value">{{ completed_items|length }}</div>
+      <div class="mg-rem-summary-label">Completed</div>
+    </div>
+  </div>
+  <div class="mg-rem-summary-card mg-rem-summary-missed">
+    <div class="mg-rem-summary-icon"><i class="bi bi-x-circle-fill"></i></div>
+    <div>
+      <div class="mg-rem-summary-value">{{ missed_items|length }}</div>
+      <div class="mg-rem-summary-label">Missed</div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Today's Medicines ===== -->
+<div class="mg-dash-section-head mg-dash-section-head-tight">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-purple"><i class="bi bi-sun-fill"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Today's Medicines</h2>
+    <p class="mg-dash-section-sub">Every dose scheduled for {{ today }}.</p>
+  </div>
+</div>
+{% if today_items %}
+<div class="mg-dash-timeline" style="margin-bottom:2.25rem;">
+  {% for r in today_items %}
+  <div class="mg-dash-timeline-item">
+    <div class="mg-dash-timeline-dot {{ 'mg-dash-dot-today' if r.is_upcoming is not defined or r.is_upcoming else 'mg-dash-dot-safe' }}"><i class="bi bi-capsule"></i></div>
+    <div class="mg-dash-timeline-card mg-rem-timeline-card">
+      <div class="mg-rem-timeline-med">
+        <div class="mg-rem-timeline-med-icon"><i class="bi bi-capsule"></i></div>
+        <div>
+          <div class="mg-rem-timeline-name">{{ r.drug_name }}</div>
+          <div class="mg-rem-timeline-sub">
+            {% if r.dosage %}<span><i class="bi bi-droplet-fill"></i> {{ r.dosage }}</span>{% endif %}
+            <span><i class="bi bi-clock-fill"></i> {{ r.frequency }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="mg-rem-timeline-right">
+        <span class="mg-rem-clock"><i class="bi bi-clock"></i> {{ r.slot_label }} &middot; {{ r.time_label }}</span>
+        {% if r.is_upcoming is not defined or r.is_upcoming %}
+        <span class="mg-reminder-badge mg-reminder-badge-upcoming">Upcoming</span>
+        {% else %}
+        <span class="mg-reminder-badge mg-reminder-badge-completed">Completed</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state" style="margin-bottom:2.25rem;">No medicines scheduled for today.</div>
+{% endif %}
+
+<!-- ===== Upcoming Medicines ===== -->
+<div class="mg-dash-section-head mg-dash-section-head-tight">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-blue"><i class="bi bi-hourglass-split"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Upcoming Medicines</h2>
+    <p class="mg-dash-section-sub">Doses still ahead today.</p>
+  </div>
+</div>
+{% if upcoming_items %}
+<div class="mg-dash-timeline" style="margin-bottom:2.25rem;">
+  {% for r in upcoming_items %}
+  <div class="mg-dash-timeline-item">
+    <div class="mg-dash-timeline-dot mg-dash-dot-today"><i class="bi bi-capsule"></i></div>
+    <div class="mg-dash-timeline-card mg-rem-timeline-card">
+      <div class="mg-rem-timeline-med">
+        <div class="mg-rem-timeline-med-icon"><i class="bi bi-capsule"></i></div>
+        <div>
+          <div class="mg-rem-timeline-name">{{ r.drug_name }}</div>
+          <div class="mg-rem-timeline-sub">
+            {% if r.dosage %}<span><i class="bi bi-droplet-fill"></i> {{ r.dosage }}</span>{% endif %}
+            <span><i class="bi bi-clock-fill"></i> {{ r.frequency }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="mg-rem-timeline-right">
+        <span class="mg-rem-clock"><i class="bi bi-clock"></i> {{ r.slot_label }} &middot; {{ r.time_label }}</span>
+        <span class="mg-reminder-badge mg-reminder-badge-upcoming">Upcoming</span>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state" style="margin-bottom:2.25rem;">Nothing upcoming — all of today's doses are done.</div>
+{% endif %}
+
+<!-- ===== Completed Medicines ===== -->
+<div class="mg-dash-section-head mg-dash-section-head-tight">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-green"><i class="bi bi-check-circle-fill"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Completed Medicines</h2>
+    <p class="mg-dash-section-sub">Dose windows already passed today.</p>
+  </div>
+</div>
+{% if completed_items %}
+<div class="mg-dash-timeline" style="margin-bottom:2.25rem;">
+  {% for r in completed_items %}
+  <div class="mg-dash-timeline-item">
+    <div class="mg-dash-timeline-dot mg-dash-dot-safe"><i class="bi bi-check-lg"></i></div>
+    <div class="mg-dash-timeline-card mg-rem-timeline-card">
+      <div class="mg-rem-timeline-med">
+        <div class="mg-rem-timeline-med-icon"><i class="bi bi-capsule"></i></div>
+        <div>
+          <div class="mg-rem-timeline-name">{{ r.drug_name }}</div>
+          <div class="mg-rem-timeline-sub">
+            {% if r.dosage %}<span><i class="bi bi-droplet-fill"></i> {{ r.dosage }}</span>{% endif %}
+            <span><i class="bi bi-clock-fill"></i> {{ r.frequency }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="mg-rem-timeline-right">
+        <span class="mg-rem-clock"><i class="bi bi-clock"></i> {{ r.slot_label }} &middot; {{ r.time_label }}</span>
+        <span class="mg-reminder-badge mg-reminder-badge-completed">Completed</span>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state" style="margin-bottom:2.25rem;">No completed doses yet today.</div>
+{% endif %}
+
+<!-- ===== Missed Medicines ===== -->
+<div class="mg-dash-section-head mg-dash-section-head-tight">
+  <div class="mg-dash-section-icon-chip" style="background: linear-gradient(135deg, #F87171, #B91C1C);"><i class="bi bi-x-circle-fill"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Missed Medicines</h2>
+    <p class="mg-dash-section-sub">Recently ended courses with no confirmed final dose.</p>
+  </div>
+</div>
+{% if missed_items %}
+<div class="mg-dash-timeline">
+  {% for r in missed_items %}
+  <div class="mg-dash-timeline-item">
+    <div class="mg-dash-timeline-dot mg-dash-dot-severe"><i class="bi bi-exclamation-lg"></i></div>
+    <div class="mg-dash-timeline-card mg-rem-timeline-card">
+      <div class="mg-rem-timeline-med">
+        <div class="mg-rem-timeline-med-icon" style="background: linear-gradient(135deg, #F87171, #B91C1C);"><i class="bi bi-capsule"></i></div>
+        <div>
+          <div class="mg-rem-timeline-name">{{ r.drug_name }}</div>
+          <div class="mg-rem-timeline-sub">
+            {% if r.dosage %}<span><i class="bi bi-droplet-fill"></i> {{ r.dosage }}</span>{% endif %}
+            <span><i class="bi bi-clock-fill"></i> {{ r.frequency }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="mg-rem-timeline-right">
+        <span class="mg-rem-clock"><i class="bi bi-calendar-x"></i> Course ended {{ r.expiry_date }}</span>
+        <span class="mg-reminder-badge mg-reminder-badge-missed">Missed</span>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state">No missed medicines — nice and on track.</div>
+{% endif %}
+
+{% endblock %}

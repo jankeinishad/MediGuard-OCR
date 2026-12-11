@@ -1,0 +1,365 @@
+{% extends "base.html" %}
+{% block title %}Report — {{ patient.name }} — MediGuard{% endblock %}
+{% block body_class %}mg-dashboard-wide{% endblock %}
+{% block content %}
+
+<p class="eyebrow"><a href="{{ url_for('patient_detail', patient_id=patient.id) }}">&larr; {{ patient.name }}</a></p>
+
+<div class="mg-report-toolbar">
+  <button type="button" class="button secondary" onclick="window.print()">
+    <i class="bi bi-printer-fill"></i> Print
+  </button>
+  <button type="button" class="button" id="mgDownloadPdfBtn">
+    <i class="bi bi-file-earmark-arrow-down-fill"></i> Download PDF
+  </button>
+</div>
+
+<!-- Reuses the same .mg-toast component already used elsewhere in the
+     app (e.g. the "Patient added" notification) so a failed PDF
+     generation shows a consistent, dismissible error instead of the
+     page just silently doing nothing. -->
+<div class="mg-toast-container" id="mgToastContainer" aria-live="polite" aria-atomic="true"></div>
+
+<div id="mgReportPrintable">
+
+<!-- ===== Hospital-style masthead ===== -->
+<div class="mg-hospital-masthead">
+  <div class="mg-hospital-masthead-glow"></div>
+  <div class="mg-hospital-id">
+    <div class="mg-hospital-cross"><i class="bi bi-hospital-fill"></i></div>
+    <div>
+      <h1>Comprehensive Health Report</h1>
+      <p class="mg-report-sub">MediGuard OCR-Powered Prescription Management System</p>
+    </div>
+  </div>
+  <div class="mg-hospital-meta">
+    <span class="mg-hospital-mrn"><i class="bi bi-upc-scan"></i> MRN-{{ '%05d'|format(patient.id) }}</span>
+    <span>Generated <b>{{ generated_at.strftime('%B %d, %Y') }}</b> at {{ generated_at.strftime('%I:%M %p').lstrip('0') }}</span>
+    <span>Prepared by <b>{{ session.get('user_name', 'Care Team') }}</b></span>
+  </div>
+</div>
+
+<!-- ===== Patient Summary ===== -->
+<section class="mg-report-section mg-anim-section">
+  <h2 class="mg-report-h2"><i class="bi bi-clipboard2-pulse-fill"></i> Patient Summary</h2>
+  <div class="mg-reports-stat-grid">
+    <div class="mg-dash-stat-card mg-dash-stat-blue">
+      <div class="mg-dash-stat-top">
+        <div class="mg-dash-stat-icon"><i class="bi bi-person-fill"></i></div>
+      </div>
+      <div class="mg-dash-stat-value">{{ patient.age if patient.age else '—' }}</div>
+      <div class="mg-dash-stat-label">Age (years)</div>
+    </div>
+    <div class="mg-dash-stat-card mg-dash-stat-green">
+      <div class="mg-dash-stat-top">
+        <div class="mg-dash-stat-icon"><i class="bi bi-capsule"></i></div>
+      </div>
+      <div class="mg-dash-stat-value">{{ active_meds|length }}</div>
+      <div class="mg-dash-stat-label">Active Medications</div>
+    </div>
+    <div class="mg-dash-stat-card mg-dash-stat-orange">
+      <div class="mg-dash-stat-top">
+        <div class="mg-dash-stat-icon"><i class="bi bi-archive-fill"></i></div>
+      </div>
+      <div class="mg-dash-stat-value">{{ expired_meds|length }}</div>
+      <div class="mg-dash-stat-label">Past Medications</div>
+    </div>
+    <div class="mg-dash-stat-card mg-dash-stat-red">
+      <div class="mg-dash-stat-top">
+        <div class="mg-dash-stat-icon"><i class="bi bi-shield-exclamation"></i></div>
+      </div>
+      <div class="mg-dash-stat-value">{{ alerts|length }}</div>
+      <div class="mg-dash-stat-label">Interaction Alerts</div>
+    </div>
+  </div>
+  <div class="mg-info-grid">
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-person-fill"></i> Patient Name</span>
+      <span class="mg-info-value">{{ patient.name }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-upc-scan"></i> Patient ID</span>
+      <span class="mg-info-value">MRN-{{ '%05d'|format(patient.id) }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-calendar-plus-fill"></i> Registered On</span>
+      <span class="mg-info-value">{{ patient.created_at }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-signpost-2-fill"></i> Total Visits Recorded</span>
+      <span class="mg-info-value">{{ visit_list|length }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-prescription2"></i> Total Medications Ever Prescribed</span>
+      <span class="mg-info-value">{{ all_meds|length }}</span>
+    </div>
+    <div class="mg-info-item">
+      <span class="mg-info-label"><i class="bi bi-calendar-event-fill"></i> Report Date</span>
+      <span class="mg-info-value">{{ today }}</span>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Prescription Summary ===== -->
+<section class="mg-report-section mg-anim-section">
+  <h2 class="mg-report-h2"><i class="bi bi-journal-medical"></i> Prescription Summary</h2>
+  {% if visit_list %}
+  <p class="mg-report-note">Every recorded visit that produced a prescription, most recent first.</p>
+  {% for v in visit_list %}
+  <div class="mg-visit-card">
+    <div class="mg-visit-card-top">
+      <div>
+        <div class="mg-visit-title"><i class="bi bi-building"></i> {{ v.label }}</div>
+        <div class="mg-visit-meta">
+          <i class="bi bi-calendar3"></i> {{ v.date }}
+          &nbsp;&middot;&nbsp;
+          <i class="bi bi-person-badge-fill"></i> Dr. {{ v.doctor or 'unspecified' }}
+        </div>
+      </div>
+      <span class="mg-badge mg-badge-blue"><i class="bi bi-capsule"></i> {{ v.medications|length }} medicine{{ 's' if v.medications|length != 1 else '' }}</span>
+    </div>
+    <div class="mg-visit-meds">
+      {% for m in v.medications %}
+      <span class="mg-badge mg-badge-teal"><i class="bi bi-capsule"></i> {{ m.drug_name }}{{ ' ' ~ m.dosage if m.dosage else '' }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="empty-state">No prescriptions recorded for this patient yet.</div>
+  {% endif %}
+</section>
+
+<!-- ===== Medicine Summary ===== -->
+<section class="mg-report-section mg-anim-section">
+  <h2 class="mg-report-h2"><i class="bi bi-capsule"></i> Medicine Summary</h2>
+  {% if all_meds %}
+  <div class="mg-med-table-wrap">
+    <table class="mg-med-table">
+      <thead>
+        <tr>
+          <th>Medicine</th>
+          <th>Dosage</th>
+          <th>Frequency</th>
+          <th>Prescribed</th>
+          <th>Expires</th>
+          <th>Doctor</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in all_meds %}
+        <tr>
+          <td><i class="bi bi-capsule" style="color:var(--primary);margin-right:0.35rem;"></i>{{ m.drug_name }}</td>
+          <td>{{ m.dosage or '—' }}</td>
+          <td>{{ m.frequency or 'as directed' }}</td>
+          <td>{{ m.start_date }}</td>
+          <td>{{ m.expiry_date() }}</td>
+          <td>Dr. {{ m.prescribing_doctor or 'unspecified' }}</td>
+          <td>
+            {% if m.is_active() %}
+            <span class="mg-status-pill active"><i class="bi bi-check-circle-fill"></i> Active</span>
+            {% else %}
+            <span class="mg-status-pill expired"><i class="bi bi-clock-history"></i> Expired</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">No medications on record for this patient.</div>
+  {% endif %}
+</section>
+
+<!-- ===== Interaction Summary ===== -->
+<section class="mg-report-section mg-anim-section">
+  <h2 class="mg-report-h2"><i class="bi bi-shield-exclamation"></i> Interaction Summary</h2>
+  <div class="mg-med-badges" style="margin-bottom:1rem;">
+    <span class="mg-badge" style="background: var(--accent-severe-bg); color: var(--accent-severe);"><i class="bi bi-exclamation-octagon-fill"></i> {{ severity_counts.severe }} Severe</span>
+    <span class="mg-badge" style="background: var(--accent-moderate-bg); color: var(--accent-moderate);"><i class="bi bi-exclamation-triangle-fill"></i> {{ severity_counts.moderate }} Moderate</span>
+    <span class="mg-badge" style="background: var(--accent-mild-bg); color: var(--accent-mild);"><i class="bi bi-exclamation-circle-fill"></i> {{ severity_counts.mild }} Mild</span>
+    <span class="mg-badge" style="background: var(--accent-safe-bg); color: var(--accent-safe);"><i class="bi bi-check-circle-fill"></i> {{ severity_counts.none }} None</span>
+  </div>
+  {% if alerts %}
+  {% for a in alerts %}
+  <div class="alert-item">
+    <div class="pair">
+      <span class="risk-tag {{ a.severity }}">{{ a.severity }}</span>
+      &nbsp;{{ a.new_drug }} &times; {{ a.conflicting_drug }}
+    </div>
+    <div class="desc">{{ a.description }}</div>
+    <div class="src">source: {{ a.source }} &middot; {{ a.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="empty-state">No interaction alerts logged for this patient.</div>
+  {% endif %}
+</section>
+
+<!-- ===== Charts ===== -->
+<section class="mg-report-section mg-anim-section">
+  <h2 class="mg-report-h2"><i class="bi bi-bar-chart-fill"></i> Charts</h2>
+  <div class="mg-charts-grid">
+    <div class="mg-report-chart-card">
+      <h3><i class="bi bi-pie-chart-fill"></i> Interaction Severity Breakdown</h3>
+      <div class="mg-report-chart-canvas-wrap">
+        <canvas id="mgReportSeverityChart"
+                data-severe="{{ severity_counts.severe }}"
+                data-moderate="{{ severity_counts.moderate }}"
+                data-mild="{{ severity_counts.mild }}"
+                data-none="{{ severity_counts.none }}"></canvas>
+      </div>
+    </div>
+    <div class="mg-report-chart-card">
+      <h3><i class="bi bi-bar-chart-line-fill"></i> Medication Status</h3>
+      <div class="mg-report-chart-canvas-wrap">
+        <canvas id="mgReportStatusChart"
+                data-active="{{ active_meds|length }}"
+                data-expired="{{ expired_meds|length }}"></canvas>
+      </div>
+    </div>
+  </div>
+</section>
+
+<p class="mg-report-footer-note">
+  <i class="bi bi-info-circle-fill"></i>
+  This report is generated automatically from the medication data on file in MediGuard. It is intended
+  to support — not replace — clinical judgement. Always verify dosages and interactions with the
+  prescribing physician or pharmacist before making treatment decisions.
+</p>
+
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<script>
+(function () {
+  var sevCanvas = document.getElementById('mgReportSeverityChart');
+  if (sevCanvas && window.Chart) {
+    new Chart(sevCanvas, {
+      type: 'doughnut',
+      data: {
+        labels: ['Severe', 'Moderate', 'Mild', 'None'],
+        datasets: [{
+          data: [
+            parseInt(sevCanvas.getAttribute('data-severe'), 10) || 0,
+            parseInt(sevCanvas.getAttribute('data-moderate'), 10) || 0,
+            parseInt(sevCanvas.getAttribute('data-mild'), 10) || 0,
+            parseInt(sevCanvas.getAttribute('data-none'), 10) || 0
+          ],
+          backgroundColor: ['#EF4444', '#FB7185', '#F59E0B', '#22C55E'],
+          hoverOffset: 8,
+          borderWidth: 0
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '65%',
+        animation: { animateScale: true, animateRotate: true, duration: 800 },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } }
+      }
+    });
+  }
+
+  var statusCanvas = document.getElementById('mgReportStatusChart');
+  if (statusCanvas && window.Chart) {
+    new Chart(statusCanvas, {
+      type: 'bar',
+      data: {
+        labels: ['Active', 'Past / Expired'],
+        datasets: [{
+          data: [
+            parseInt(statusCanvas.getAttribute('data-active'), 10) || 0,
+            parseInt(statusCanvas.getAttribute('data-expired'), 10) || 0
+          ],
+          backgroundColor: ['#2563EB', '#94A3B8'],
+          borderRadius: 8,
+          maxBarThickness: 70
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 800 },
+        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+        plugins: { legend: { display: false } }
+      }
+    });
+  }
+
+  // ---- Download PDF: fetches a REAL, server-generated structured PDF
+  // from /patients/<id>/reports/download (pdf_report.py, via reportlab) -
+  // not a screenshot of this page. fetch() (rather than a plain link
+  // click) lets us tell a genuine failure apart from a genuine success
+  // before triggering anything, so we never show a false "downloaded"
+  // state, and can show a clear error + let the user retry. ----
+  var downloadBtn = document.getElementById('mgDownloadPdfBtn');
+  var toastContainer = document.getElementById('mgToastContainer');
+
+  function showErrorToast(message) {
+    if (!toastContainer) return;
+    var toast = document.createElement('div');
+    toast.className = 'mg-toast mg-toast-error';
+    toast.setAttribute('role', 'status');
+    toast.innerHTML =
+      '<div class="mg-toast-icon mg-toast-icon-error"><i class="bi bi-exclamation-triangle-fill"></i></div>' +
+      '<div class="mg-toast-body">' +
+        '<div class="mg-toast-title">Report download failed</div>' +
+        '<div class="mg-toast-sub"></div>' +
+      '</div>' +
+      '<button type="button" class="mg-toast-close" aria-label="Dismiss notification"><i class="bi bi-x-lg"></i></button>';
+    toast.querySelector('.mg-toast-sub').textContent = message;
+    toastContainer.appendChild(toast);
+    var dismissTimer = window.setTimeout(dismiss, 7000);
+    function dismiss() {
+      window.clearTimeout(dismissTimer);
+      toast.classList.add('mg-toast-leaving');
+      toast.addEventListener('animationend', function () { toast.remove(); }, { once: true });
+    }
+    toast.querySelector('.mg-toast-close').addEventListener('click', dismiss);
+  }
+
+  if (downloadBtn) {
+    downloadBtn.addEventListener('click', function () {
+      var original = downloadBtn.innerHTML;
+      downloadBtn.innerHTML = '<i class="bi bi-hourglass-split"></i> Preparing PDF\u2026';
+      downloadBtn.disabled = true;
+
+      fetch({{ url_for('patient_reports_pdf', patient_id=patient.id) | tojson }})
+        .then(function (response) {
+          if (!response.ok) {
+            throw new Error('Unable to generate the report. Please try again.');
+          }
+          var disposition = response.headers.get('Content-Disposition') || '';
+          var match = disposition.match(/filename="?([^"]+)"?/);
+          var filename = match ? match[1] : {{ ('MediGuard_' + patient.name|replace(' ', '_') + '_Medication_Report.pdf') | tojson }};
+          return response.blob().then(function (blob) { return { blob: blob, filename: filename }; });
+        })
+        .then(function (result) {
+          // Only now - after a real, successful binary response - do we
+          // trigger an actual file download. No premature "success" UI.
+          var url = window.URL.createObjectURL(result.blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = result.filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.URL.revokeObjectURL(url);
+        })
+        .catch(function () {
+          showErrorToast('Unable to generate the report. Please try again.');
+        })
+        .finally(function () {
+          downloadBtn.innerHTML = original;
+          downloadBtn.disabled = false;
+        });
+    });
+  }
+})();
+</script>
+{% endblock %}

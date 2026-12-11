@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign up — MediGuard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<div class="login-page">
+
+  <!-- ===== Left: illustration panel (same design language as login) ===== -->
+  <section class="login-illustration">
+    <div class="login-illustration-bg" aria-hidden="true">
+      <span class="login-orb login-orb-1"></span>
+      <span class="login-orb login-orb-2"></span>
+      <span class="login-orb login-orb-3"></span>
+    </div>
+
+    <div class="login-brand">
+      <span class="login-brand-mark"><i class="bi bi-heart-pulse-fill"></i></span>
+      <span class="login-brand-word">MediGuard</span>
+    </div>
+
+    <div class="login-illustration-mid">
+      <p class="login-welcome-eyebrow">Get started</p>
+      <h1>Create your account and start protecting every patient's medication stack.</h1>
+      <p class="login-illustration-sub">
+        Sign up to scan prescriptions, track active medications, and catch
+        dangerous drug interactions before they reach a patient.
+      </p>
+
+      <div class="login-badge-wrap" aria-hidden="true">
+        <span class="login-badge-glow"></span>
+        <span class="login-badge"><i class="bi bi-person-plus-fill"></i></span>
+      </div>
+
+      <svg class="login-ecg" viewBox="0 0 340 46" preserveAspectRatio="none" aria-hidden="true">
+        <path class="login-ecg-track" d="M0,23 L120,23 L136,23 L146,4 L157,42 L168,14 L178,23 L340,23" />
+        <path class="login-ecg-pulse" d="M0,23 L120,23 L136,23 L146,4 L157,42 L168,14 L178,23 L340,23" />
+      </svg>
+
+      <div class="login-features">
+        <span class="login-feature"><i class="bi bi-capsule"></i> Cumulative interaction checking, not one-off scans</span>
+        <span class="login-feature"><i class="bi bi-camera-fill"></i> OCR-assisted prescription intake with manual review</span>
+        <span class="login-feature"><i class="bi bi-bell-fill"></i> Alert history for every patient, every visit</span>
+      </div>
+    </div>
+
+    <p class="login-illustration-foot">MediGuard &middot; Medication Safety Platform</p>
+  </section>
+
+  <!-- ===== Right: sign up form ===== -->
+  <section class="login-panel-right">
+    <div class="login-card">
+      <p class="login-card-eyebrow">Create account</p>
+      <h2>Sign up for MediGuard</h2>
+      <p class="login-card-sub">Fill in your details to create a new account.</p>
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-stack">
+          {% for category, message in messages %}
+          <div class="flash flash-{{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      {% endwith %}
+
+      <form class="login-form" id="signupForm" method="POST" action="{{ url_for('signup') }}" novalidate>
+        <div class="login-field">
+          <label for="signupName">Full Name</label>
+          <div class="login-input-wrap">
+            <i class="bi bi-person-fill"></i>
+            <input type="text" id="signupName" name="full_name" placeholder="Jane Doe" autocomplete="name" required
+                   value="{{ full_name }}">
+          </div>
+        </div>
+
+        <div class="login-field">
+          <label for="signupEmail">Email</label>
+          <div class="login-input-wrap">
+            <i class="bi bi-envelope-fill"></i>
+            <input type="email" id="signupEmail" name="email" placeholder="you@mediguard.com" autocomplete="username" required
+                   value="{{ email }}">
+          </div>
+        </div>
+
+        <div class="login-field">
+          <label for="signupPassword">Password</label>
+          <div class="login-input-wrap">
+            <i class="bi bi-lock-fill"></i>
+            <input type="password" id="signupPassword" name="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required>
+            <button type="button" class="login-input-toggle" id="signupTogglePw" aria-label="Show password">
+              <i class="bi bi-eye-fill"></i>
+            </button>
+          </div>
+          <p class="login-field-hint">Must be at least 8 characters.</p>
+        </div>
+
+        <div class="login-field">
+          <label for="signupConfirmPassword">Confirm Password</label>
+          <div class="login-input-wrap">
+            <i class="bi bi-lock-fill"></i>
+            <input type="password" id="signupConfirmPassword" name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password" minlength="8" required>
+            <button type="button" class="login-input-toggle" id="signupToggleConfirmPw" aria-label="Show password">
+              <i class="bi bi-eye-fill"></i>
+            </button>
+          </div>
+          <p class="login-field-hint" id="signupMatchHint"></p>
+        </div>
+
+        <div class="login-error{{ ' show' if error else '' }}" id="signupError">
+          <i class="bi bi-exclamation-triangle-fill"></i>
+          <span id="signupErrorText">{{ error or "Please check your details and try again." }}</span>
+        </div>
+
+        <button type="submit" class="login-submit" id="signupSubmit">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span class="login-submit-label"><i class="bi bi-person-plus-fill"></i> Create Account</span>
+        </button>
+      </form>
+
+      <p class="login-link-row">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>
+
+      <p class="login-card-foot">&copy; MediGuard &middot; Medication Safety Platform</p>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  // Real validation (required fields, email format, password length,
+  // matching passwords, email uniqueness) happens server-side in the
+  // Flask /signup route. This script only handles UX: toggles, a live
+  // "do these match" hint, and the loading state on submit.
+  var form = document.getElementById("signupForm");
+  var passwordInput = document.getElementById("signupPassword");
+  var confirmInput = document.getElementById("signupConfirmPassword");
+  var matchHint = document.getElementById("signupMatchHint");
+  var errorBox = document.getElementById("signupError");
+  var submitBtn = document.getElementById("signupSubmit");
+  var togglePw = document.getElementById("signupTogglePw");
+  var toggleConfirmPw = document.getElementById("signupToggleConfirmPw");
+
+  function wireToggle(btn, input) {
+    btn.addEventListener("click", function () {
+      var showing = input.type === "text";
+      input.type = showing ? "password" : "text";
+      btn.innerHTML = showing
+        ? '<i class="bi bi-eye-fill"></i>'
+        : '<i class="bi bi-eye-slash-fill"></i>';
+      btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+    });
+  }
+  wireToggle(togglePw, passwordInput);
+  wireToggle(toggleConfirmPw, confirmInput);
+
+  function checkMatch() {
+    if (!confirmInput.value) {
+      matchHint.textContent = "";
+      matchHint.className = "login-field-hint";
+      return;
+    }
+    if (passwordInput.value === confirmInput.value) {
+      matchHint.textContent = "Passwords match.";
+      matchHint.className = "login-field-hint is-match";
+    } else {
+      matchHint.textContent = "Passwords do not match.";
+      matchHint.className = "login-field-hint is-mismatch";
+    }
+  }
+  passwordInput.addEventListener("input", checkMatch);
+  confirmInput.addEventListener("input", checkMatch);
+
+  form.addEventListener("submit", function () {
+    // Let the browser submit normally to the server; just show the
+    // loading state while that round-trip happens.
+    submitBtn.classList.add("is-loading");
+    submitBtn.disabled = true;
+  });
+
+  {% if error %}
+  var card = document.querySelector(".login-card");
+  card.style.animation = "loginShake 0.4s ease";
+  {% endif %}
+})();
+</script>
+</body>
+</html>

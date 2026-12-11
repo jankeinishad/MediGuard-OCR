@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign in — MediGuard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<div id="mg-splash" class="mg-splash" role="status" aria-live="polite" aria-label="MediGuard is loading">
+  <div class="mg-splash-bg" aria-hidden="true">
+    <span class="mg-orb mg-orb-1"></span>
+    <span class="mg-orb mg-orb-2"></span>
+    <span class="mg-orb mg-orb-3"></span>
+  </div>
+
+  <div class="mg-splash-card">
+    <div class="mg-splash-logo-wrap">
+      <span class="mg-splash-logo-glow" aria-hidden="true"></span>
+      <span class="mg-splash-logo"><i class="bi bi-heart-pulse-fill"></i></span>
+    </div>
+
+    <h1 class="mg-splash-title">MediGuard</h1>
+    <p class="mg-splash-subtitle">
+      <span id="mg-splash-typed" class="mg-splash-typed"></span><span class="mg-splash-cursor" aria-hidden="true">|</span>
+    </p>
+
+    <div class="mg-splash-ecg" aria-hidden="true">
+      <svg viewBox="0 0 600 100" preserveAspectRatio="none">
+        <path class="mg-ecg-track" d="M0,55 L120,55 L138,55 L150,20 L163,88 L176,40 L189,55 L600,55" />
+        <path class="mg-ecg-pulse" d="M0,55 L120,55 L138,55 L150,20 L163,88 L176,40 L189,55 L600,55" />
+      </svg>
+    </div>
+
+    <div class="mg-splash-progress" aria-hidden="true">
+      <div class="mg-splash-progress-bar" id="mg-splash-progress-bar"></div>
+    </div>
+    <p class="mg-splash-status" id="mg-splash-status">Initializing secure session…</p>
+  </div>
+</div>
+<script>
+(function () {
+  var splash = document.getElementById("mg-splash");
+  if (!splash) return;
+
+  // Only play the full intro once per browser session so repeat visits
+  // within the same session (e.g. after a failed login) aren't interrupted.
+  var alreadyShown = false;
+  try { alreadyShown = sessionStorage.getItem("mgSplashShown") === "1"; } catch (e) {}
+
+  function finishSplash() {
+    splash.classList.add("mg-splash-hide");
+    document.documentElement.classList.remove("mg-splash-lock");
+    setTimeout(function () {
+      if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+    }, 600);
+  }
+
+  if (alreadyShown) {
+    finishSplash();
+    return;
+  }
+
+  document.documentElement.classList.add("mg-splash-lock");
+  try { sessionStorage.setItem("mgSplashShown", "1"); } catch (e) {}
+
+  // Typing effect for the subtitle
+  var subtitle = "AI-Powered Prescription Management System";
+  var typedEl = document.getElementById("mg-splash-typed");
+  var statusEl = document.getElementById("mg-splash-status");
+  var i = 0;
+  var typeSpeed = 32;
+
+  function typeNext() {
+    if (i <= subtitle.length) {
+      typedEl.textContent = subtitle.slice(0, i);
+      i++;
+      setTimeout(typeNext, typeSpeed);
+    }
+  }
+  setTimeout(typeNext, 550);
+
+  var statusMessages = ["Initializing secure session…", "Loading patient records…", "Ready."];
+  var statusStep = 0;
+  var statusTimer = setInterval(function () {
+    statusStep++;
+    if (statusStep < statusMessages.length) {
+      statusEl.textContent = statusMessages[statusStep];
+    } else {
+      clearInterval(statusTimer);
+    }
+  }, 1100);
+
+  // Smooth progress bar fill
+  var bar = document.getElementById("mg-splash-progress-bar");
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () {
+      bar.style.width = "100%";
+    });
+  });
+
+  // Total on-screen time before the splash resolves into the Login page
+  // that has already loaded underneath it (no extra request needed).
+  var TOTAL_DURATION = 3400;
+  setTimeout(function () {
+    clearInterval(statusTimer);
+    finishSplash();
+  }, TOTAL_DURATION);
+})();
+</script>
+<div class="login-page">
+
+  <!-- ===== Left: illustration panel ===== -->
+  <section class="login-illustration">
+    <div class="login-illustration-bg" aria-hidden="true">
+      <span class="login-orb login-orb-1"></span>
+      <span class="login-orb login-orb-2"></span>
+      <span class="login-orb login-orb-3"></span>
+    </div>
+
+    <div class="login-brand">
+      <span class="login-brand-mark"><i class="bi bi-heart-pulse-fill"></i></span>
+      <span class="login-brand-word">MediGuard</span>
+    </div>
+
+    <div class="login-illustration-mid">
+      <p class="login-welcome-eyebrow">Welcome back</p>
+      <h1>Every prescription checked against the whole patient, not just today's slip.</h1>
+      <p class="login-illustration-sub">
+        Sign in to review medication stacks, confirm OCR-scanned prescriptions,
+        and catch dangerous interactions before they reach a patient.
+      </p>
+
+      <div class="login-badge-wrap" aria-hidden="true">
+        <span class="login-badge-glow"></span>
+        <span class="login-badge"><i class="bi bi-shield-plus"></i></span>
+      </div>
+
+      <svg class="login-ecg" viewBox="0 0 340 46" preserveAspectRatio="none" aria-hidden="true">
+        <path class="login-ecg-track" d="M0,23 L120,23 L136,23 L146,4 L157,42 L168,14 L178,23 L340,23" />
+        <path class="login-ecg-pulse" d="M0,23 L120,23 L136,23 L146,4 L157,42 L168,14 L178,23 L340,23" />
+      </svg>
+
+      <div class="login-features">
+        <span class="login-feature"><i class="bi bi-capsule"></i> Cumulative interaction checking, not one-off scans</span>
+        <span class="login-feature"><i class="bi bi-camera-fill"></i> OCR-assisted prescription intake with manual review</span>
+        <span class="login-feature"><i class="bi bi-bell-fill"></i> Alert history for every patient, every visit</span>
+      </div>
+    </div>
+
+    <p class="login-illustration-foot">MediGuard &middot; Medication Safety Platform</p>
+  </section>
+
+  <!-- ===== Right: login form ===== -->
+  <section class="login-panel-right">
+    <div class="login-card">
+      <p class="login-card-eyebrow">Secure sign in</p>
+      <h2>Sign in to MediGuard</h2>
+      <p class="login-card-sub">Enter your credentials to access the dashboard.</p>
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-stack">
+          {% for category, message in messages %}
+          <div class="flash flash-{{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      {% endwith %}
+
+      <form class="login-form" id="loginForm" method="POST" action="{{ url_for('login') }}" novalidate>
+        <div class="login-field">
+          <label for="loginEmail">Email</label>
+          <div class="login-input-wrap">
+            <i class="bi bi-envelope-fill"></i>
+            <input type="email" id="loginEmail" name="email" placeholder="you@mediguard.com" autocomplete="username" required
+                   value="{{ request.form.get('email', '') if error else '' }}">
+          </div>
+        </div>
+
+        <div class="login-field">
+          <label for="loginPassword">Password</label>
+          <div class="login-input-wrap">
+            <i class="bi bi-lock-fill"></i>
+            <input type="password" id="loginPassword" name="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;" autocomplete="current-password" required>
+            <button type="button" class="login-input-toggle" id="loginTogglePw" aria-label="Show password">
+              <i class="bi bi-eye-fill"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="login-row">
+          <label class="login-remember">
+            <input type="checkbox" id="loginRemember" name="remember">
+            Remember me
+          </label>
+          <a href="#" class="login-forgot" id="loginForgot">Forgot password?</a>
+        </div>
+
+        <div class="login-error{{ ' show' if error else '' }}" id="loginError">
+          <i class="bi bi-exclamation-triangle-fill"></i>
+          <span id="loginErrorText">{{ error or "Incorrect email or password." }}</span>
+        </div>
+
+        <button type="submit" class="login-submit" id="loginSubmit">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span class="login-submit-label"><i class="bi bi-box-arrow-in-right"></i> Log in</span>
+        </button>
+      </form>
+
+      <p class="login-link-row">Don't have an account? <a href="{{ url_for('signup') }}">Sign up</a></p>
+
+      <p class="login-card-foot">&copy; MediGuard &middot; Medication Safety Platform</p>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  // Real authentication now happens server-side in the Flask /login route
+  // (session["user_id"] is set there). This script only handles UX —
+  // it never decides whether the login succeeds.
+  var form = document.getElementById("loginForm");
+  var emailInput = document.getElementById("loginEmail");
+  var passwordInput = document.getElementById("loginPassword");
+  var errorBox = document.getElementById("loginError");
+  var errorText = document.getElementById("loginErrorText");
+  var submitBtn = document.getElementById("loginSubmit");
+  var toggleBtn = document.getElementById("loginTogglePw");
+  var forgotLink = document.getElementById("loginForgot");
+  var rememberBox = document.getElementById("loginRemember");
+
+  toggleBtn.addEventListener("click", function () {
+    var showing = passwordInput.type === "text";
+    passwordInput.type = showing ? "password" : "text";
+    toggleBtn.innerHTML = showing
+      ? '<i class="bi bi-eye-fill"></i>'
+      : '<i class="bi bi-eye-slash-fill"></i>';
+    toggleBtn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+  });
+
+  forgotLink.addEventListener("click", function (e) {
+    e.preventDefault();
+    errorText.textContent = "Password reset isn't available in this demo — use the credentials shown below.";
+    errorBox.classList.add("show");
+  });
+
+  form.addEventListener("submit", function () {
+    // Let the browser submit the form normally to the server; just show
+    // the loading state while that round-trip happens.
+    submitBtn.classList.add("is-loading");
+    submitBtn.disabled = true;
+    try {
+      if (rememberBox.checked) {
+        localStorage.setItem("mgRememberEmail", emailInput.value.trim().toLowerCase());
+      } else {
+        localStorage.removeItem("mgRememberEmail");
+      }
+    } catch (err) {}
+  });
+
+  {% if error %}
+  // Shake the card when the server reports a failed login attempt.
+  var card = document.querySelector(".login-card");
+  card.style.animation = "loginShake 0.4s ease";
+  {% endif %}
+
+  try {
+    var remembered = localStorage.getItem("mgRememberEmail");
+    if (remembered && !emailInput.value) {
+      emailInput.value = remembered;
+      rememberBox.checked = true;
+    }
+  } catch (err) {}
+})();
+</script>
+</body>
+</html>

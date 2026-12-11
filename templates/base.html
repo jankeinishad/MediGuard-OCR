@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}MediGuard{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Bootstrap 5 (UI chrome, modal, badges) -->
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+{% block extra_head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<script>
+  // Applied synchronously, before first paint, so a collapsed sidebar
+  // never "flashes" open on load. Purely a UI preference, stored in the
+  // browser only - never sent to the server.
+  (function () {
+    try {
+      if (localStorage.getItem('mg-sidebar-collapsed') === '1') {
+        document.documentElement.classList.add('mg-sidebar-collapsed');
+      }
+    } catch (e) { /* localStorage unavailable - fall back to expanded */ }
+  })();
+</script>
+
+<nav class="mg-navbar" id="mgNavbar">
+  <div class="mg-navbar-inner">
+
+    <div class="mg-navbar-left">
+      <button class="mg-navbar-burger" id="mgSidebarBurger" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="mgSidebar">
+        <i class="bi bi-list"></i>
+      </button>
+      <a class="mg-brand" href="{{ url_for('dashboard') }}">
+        <span class="mg-logo" aria-hidden="true"><i class="bi bi-heart-pulse-fill"></i></span>
+        <span class="mg-brand-text">MediGuard</span>
+      </a>
+    </div>
+
+    <form class="mg-navbar-search" id="mgSearchForm" role="search" action="{{ url_for('dashboard') }}" method="get">
+      <i class="bi bi-search" aria-hidden="true"></i>
+      <input type="search" name="q" id="mgSearchInput" placeholder="Search patients…" autocomplete="off" value="{{ request.args.get('q', '') }}">
+    </form>
+
+    {% set nav_alert_count = (patients|map(attribute='alerts')|map('length')|sum) if patients is defined else ((patient.alerts|length) if (patient is defined and patient) else 0) %}
+    <div class="mg-navbar-right">
+      <a class="mg-navbar-icon-btn"
+         href="{% if patient is defined and patient %}{{ url_for('alerts_history', patient_id=patient.id) }}{% else %}{{ url_for('dashboard') }}#mgAlerts{% endif %}"
+         aria-label="Drug interaction alerts">
+        <i class="bi bi-bell-fill"></i>
+        {% if nav_alert_count and nav_alert_count > 0 %}
+        <span class="mg-navbar-badge">{{ nav_alert_count if nav_alert_count < 100 else '99+' }}</span>
+        {% endif %}
+      </a>
+
+      <div class="mg-navbar-profile" id="mgProfileDropdown">
+        <button class="mg-navbar-profile-btn" id="mgProfileBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="mgProfileMenu">
+          <span class="mg-navbar-avatar">{{ (session.get('user_name') or 'U')[0]|upper }}</span>
+          <span class="mg-navbar-profile-name">{{ session.get('user_name', 'Account') }}</span>
+          <i class="bi bi-chevron-down mg-navbar-profile-caret" aria-hidden="true"></i>
+        </button>
+        <div class="mg-navbar-profile-menu" id="mgProfileMenu">
+          <div class="mg-navbar-profile-menu-head">
+            <span class="mg-navbar-avatar mg-navbar-avatar-lg">{{ (session.get('user_name') or 'U')[0]|upper }}</span>
+            <div>
+              <div class="mg-navbar-profile-menu-name">{{ session.get('user_name', 'Account') }}</div>
+              <div class="mg-navbar-profile-menu-role">Care Team</div>
+            </div>
+          </div>
+          <a class="mg-navbar-profile-menu-item mg-disabled-link" href="#" tabindex="-1">
+            <i class="bi bi-gear-fill"></i> Settings <span class="mg-soon-tag">Soon</span>
+          </a>
+          <a class="mg-navbar-profile-menu-item mg-navbar-profile-menu-logout" href="{{ url_for('logout') }}">
+            <i class="bi bi-box-arrow-right"></i> Logout
+          </a>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</nav>
+
+<div class="mg-app-shell">
+
+  <aside class="mg-sidebar" id="mgSidebar">
+    <button class="mg-sidebar-collapse-btn" id="mgSidebarCollapseBtn" type="button" aria-label="Collapse sidebar">
+      <i class="bi bi-chevron-left"></i>
+    </button>
+
+    <nav class="mg-sidebar-nav" aria-label="Primary">
+      <a class="mg-sidebar-link {{ 'active' if request.endpoint == 'dashboard' and not request.args.get('q') else '' }}" href="{{ url_for('dashboard') }}">
+        <i class="bi bi-speedometer2"></i>
+        <span class="mg-sidebar-label">Dashboard</span>
+        <span class="mg-sidebar-tooltip">Dashboard</span>
+      </a>
+
+      <a class="mg-sidebar-link" href="{{ url_for('dashboard') }}#mgRoster">
+        <i class="bi bi-people-fill"></i>
+        <span class="mg-sidebar-label">Patients</span>
+        <span class="mg-sidebar-tooltip">Patients</span>
+      </a>
+
+      <a class="mg-sidebar-link {{ 'active' if request.endpoint == 'new_patient_page' else '' }}" href="{{ url_for('new_patient_page') }}">
+        <i class="bi bi-person-plus-fill"></i>
+        <span class="mg-sidebar-label">Add Patient</span>
+        <span class="mg-sidebar-tooltip">Add Patient</span>
+      </a>
+
+      {% if patient is defined and patient %}
+      <a class="mg-sidebar-link {{ 'active' if request.endpoint == 'upload_form' else '' }}" href="{{ url_for('upload_form', patient_id=patient.id) }}">
+      {% else %}
+      <a class="mg-sidebar-link" href="{{ url_for('dashboard') }}#mgRoster">
+      {% endif %}
+        <i class="bi bi-camera-fill"></i>
+        <span class="mg-sidebar-label">Scan Prescription</span>
+        <span class="mg-sidebar-tooltip">Scan Prescription</span>
+      </a>
+
+      {% if patient is defined and patient %}
+      <a class="mg-sidebar-link {{ 'active' if request.endpoint == 'patient_detail' else '' }}" href="{{ url_for('patient_detail', patient_id=patient.id) }}">
+      {% else %}
+      <a class="mg-sidebar-link" href="{{ url_for('dashboard') }}#mgRoster">
+      {% endif %}
+        <i class="bi bi-capsule"></i>
+        <span class="mg-sidebar-label">Medication History</span>
+        <span class="mg-sidebar-tooltip">Medication History</span>
+      </a>
+
+      {% if patient is defined and patient %}
+      <a class="mg-sidebar-link {{ 'active' if request.endpoint == 'alerts_history' else '' }}" href="{{ url_for('alerts_history', patient_id=patient.id) }}">
+      {% else %}
+      <a class="mg-sidebar-link" href="{{ url_for('dashboard') }}#mgAlerts">
+      {% endif %}
+        <i class="bi bi-shield-exclamation"></i>
+        <span class="mg-sidebar-label">Drug Interaction Alerts</span>
+        <span class="mg-sidebar-tooltip">Drug Interaction Alerts</span>
+      </a>
+
+      {% if patient is defined and patient %}
+      <a class="mg-sidebar-link {{ 'active' if request.endpoint == 'patient_reports' else '' }}" href="{{ url_for('patient_reports', patient_id=patient.id) }}">
+      {% else %}
+      <a class="mg-sidebar-link" href="{{ url_for('dashboard') }}#mgRoster">
+      {% endif %}
+        <i class="bi bi-bar-chart-fill"></i>
+        <span class="mg-sidebar-label">Reports</span>
+        <span class="mg-sidebar-tooltip">Reports</span>
+      </a>
+
+      {% if patient is defined and patient %}
+      <a class="mg-sidebar-link {{ 'active' if request.endpoint == 'patient_reminders' else '' }}" href="{{ url_for('patient_reminders', patient_id=patient.id) }}">
+      {% else %}
+      <a class="mg-sidebar-link" href="{{ url_for('dashboard') }}#mgReminders">
+      {% endif %}
+        <i class="bi bi-alarm-fill"></i>
+        <span class="mg-sidebar-label">Medication Reminders</span>
+        <span class="mg-sidebar-tooltip">Medication Reminders</span>
+      </a>
+
+      <a class="mg-sidebar-link mg-sidebar-link-disabled" href="#" tabindex="-1" aria-disabled="true">
+        <i class="bi bi-gear-fill"></i>
+        <span class="mg-sidebar-label">Settings</span>
+        <span class="mg-soon-tag mg-sidebar-soon">Soon</span>
+        <span class="mg-sidebar-tooltip">Settings — Coming Soon</span>
+      </a>
+    </nav>
+
+    <div class="mg-sidebar-footer">
+      <a class="mg-sidebar-link mg-sidebar-logout" href="{{ url_for('logout') }}">
+        <i class="bi bi-box-arrow-right"></i>
+        <span class="mg-sidebar-label">Logout</span>
+        <span class="mg-sidebar-tooltip">Logout</span>
+      </a>
+    </div>
+  </aside>
+
+  <div class="mg-sidebar-overlay" id="mgSidebarOverlay"></div>
+
+  <div class="mg-app-main">
+
+<script>
+(function () {
+  // Keeps --mg-navbar-h in sync with the navbar's real rendered height,
+  // so the sticky sidebar sits flush under it at any screen size.
+  var nav = document.getElementById('mgNavbar');
+  if (!nav) return;
+
+  function setNavHeight() {
+    document.documentElement.style.setProperty('--mg-navbar-h', nav.offsetHeight + 'px');
+  }
+  setNavHeight();
+  window.addEventListener('resize', setNavHeight);
+  window.addEventListener('load', setNavHeight);
+})();
+</script>
+
+<main class="page">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="flash-stack">
+      {% for category, message in messages %}
+        <div class="flash flash-{{ category }}">{{ message }}</div>
+      {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="mg-footer">
+  <div class="mg-footer-top">
+    <div class="mg-footer-grid">
+
+      <div class="mg-footer-col mg-footer-brand">
+        <div class="mg-footer-logo">
+          <i class="bi bi-heart-pulse-fill" aria-hidden="true"></i>
+          <span>MediGuard</span>
+        </div>
+        <p class="mg-footer-tagline">OCR-Powered Prescription Management System</p>
+        <p class="mg-footer-desc">
+          Helping healthcare professionals and patients manage prescriptions safely
+          through intelligent OCR, medication tracking, and drug interaction analysis.
+        </p>
+        <div class="mg-footer-social">
+          <a href="#" class="mg-social-btn" aria-label="GitHub"><i class="bi bi-github"></i></a>
+          <a href="#" class="mg-social-btn" aria-label="LinkedIn"><i class="bi bi-linkedin"></i></a>
+          <a href="mailto:support@mediguard.ai" class="mg-social-btn" aria-label="Email us"><i class="bi bi-envelope-fill"></i></a>
+        </div>
+      </div>
+
+      <div class="mg-footer-col">
+        <h6 class="mg-footer-heading">Platform</h6>
+        <ul class="mg-footer-links">
+          <li><a href="{{ url_for('dashboard') }}"><i class="bi bi-speedometer2"></i> Dashboard</a></li>
+          <li><a href="{{ url_for('dashboard') }}"><i class="bi bi-people-fill"></i> Patients</a></li>
+          {% if patient is defined and patient %}
+          <li><a href="{{ url_for('upload_form', patient_id=patient.id) }}"><i class="bi bi-camera-fill"></i> Scan Prescription</a></li>
+          <li><a href="{{ url_for('patient_detail', patient_id=patient.id) }}"><i class="bi bi-capsule"></i> Medication History</a></li>
+          <li><a href="{{ url_for('alerts_history', patient_id=patient.id) }}"><i class="bi bi-bell-fill"></i> Drug Interaction Alerts</a></li>
+          <li><a href="{{ url_for('patient_reports', patient_id=patient.id) }}"><i class="bi bi-bar-chart-fill"></i> Reports</a></li>
+          {% else %}
+          <li><a href="#"><i class="bi bi-camera-fill"></i> Scan Prescription</a></li>
+          <li><a href="#"><i class="bi bi-capsule"></i> Medication History</a></li>
+          <li><a href="#"><i class="bi bi-bell-fill"></i> Drug Interaction Alerts</a></li>
+          <li><a href="#"><i class="bi bi-bar-chart-fill"></i> Reports</a></li>
+          {% endif %}
+        </ul>
+      </div>
+
+      <div class="mg-footer-col">
+        <h6 class="mg-footer-heading">Features</h6>
+        <ul class="mg-footer-links">
+          <li><a href="#"><i class="bi bi-camera-fill"></i> OCR Prescription Scanner</a></li>
+          <li><a href="#"><i class="bi bi-stars"></i> OCR Prescription Summary</a></li>
+          <li><a href="#"><i class="bi bi-capsule"></i> Medication Tracking</a></li>
+          <li><a href="#"><i class="bi bi-shield-exclamation"></i> Drug Interaction Detection</a></li>
+          <li><a href="#"><i class="bi bi-bell-fill"></i> Smart Alerts</a></li>
+          <li><a href="#"><i class="bi bi-lock-fill"></i> Secure Patient Records</a></li>
+        </ul>
+      </div>
+
+      <div class="mg-footer-col">
+        <h6 class="mg-footer-heading">Contact &amp; Support</h6>
+        <ul class="mg-footer-contact">
+          <li><i class="bi bi-envelope-fill"></i> <a href="mailto:support@mediguard.ai">support@mediguard.ai</a></li>
+          <li><i class="bi bi-globe"></i> <a href="https://www.mediguard.ai" target="_blank" rel="noopener">www.mediguard.ai</a></li>
+          <li><i class="bi bi-geo-alt-fill"></i> Digital Healthcare Platform</li>
+          <li><i class="bi bi-clock-fill"></i> Available 24/7</li>
+        </ul>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="mg-footer-bottom">
+    <div class="mg-footer-bottom-inner">
+      <span class="mg-footer-copy">&copy; 2026 MediGuard &middot; Built for Smarter &amp; Safer Healthcare.</span>
+      <span class="mg-footer-credit">Designed &amp; Developed by Team 09</span>
+      <span class="mg-footer-legal">
+        <a href="#">Privacy Policy</a>
+        <span class="mg-footer-dot" aria-hidden="true">&middot;</span>
+        <a href="#">Terms of Service</a>
+      </span>
+      <span class="mg-footer-version">v1.0</span>
+    </div>
+  </div>
+</footer>
+
+  </div>
+  <!-- /.mg-app-main -->
+  </div>
+<!-- /.mg-app-shell -->
+
+<!-- Bootstrap 5 JS bundle (Popper included) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script>
+<script>
+(function () {
+  var root = document.documentElement;
+  var body = document.body;
+
+  // ---- Sidebar: desktop collapse (icon-only), persisted locally ----
+  var collapseBtn = document.getElementById('mgSidebarCollapseBtn');
+  if (collapseBtn) {
+    collapseBtn.addEventListener('click', function () {
+      var collapsed = root.classList.toggle('mg-sidebar-collapsed');
+      try { localStorage.setItem('mg-sidebar-collapsed', collapsed ? '1' : '0'); } catch (e) {}
+    });
+  }
+
+  // ---- Sidebar: mobile off-canvas drawer ----
+  var burger = document.getElementById('mgSidebarBurger');
+  var sidebar = document.getElementById('mgSidebar');
+  var overlay = document.getElementById('mgSidebarOverlay');
+
+  function openMobileSidebar() {
+    root.classList.add('mg-sidebar-mobile-open');
+    if (burger) burger.setAttribute('aria-expanded', 'true');
+  }
+  function closeMobileSidebar() {
+    root.classList.remove('mg-sidebar-mobile-open');
+    if (burger) burger.setAttribute('aria-expanded', 'false');
+  }
+  if (burger) {
+    burger.addEventListener('click', function () {
+      if (root.classList.contains('mg-sidebar-mobile-open')) closeMobileSidebar();
+      else openMobileSidebar();
+    });
+  }
+  if (overlay) overlay.addEventListener('click', closeMobileSidebar);
+  if (sidebar) {
+    sidebar.querySelectorAll('.mg-sidebar-link').forEach(function (link) {
+      link.addEventListener('click', closeMobileSidebar);
+    });
+  }
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeMobileSidebar();
+  });
+
+  // ---- Profile dropdown ----
+  var profileWrap = document.getElementById('mgProfileDropdown');
+  var profileBtn = document.getElementById('mgProfileBtn');
+  if (profileWrap && profileBtn) {
+    profileBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = profileWrap.classList.toggle('open');
+      profileBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    document.addEventListener('click', function (e) {
+      if (!profileWrap.contains(e.target)) {
+        profileWrap.classList.remove('open');
+        profileBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        profileWrap.classList.remove('open');
+        profileBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  // ---- Global patient search ----
+  // On the dashboard, filters the already-rendered Patient Roster cards
+  // live, client-side (no request, no new route). On every other page,
+  // submitting the search just navigates to the dashboard with ?q=...,
+  // which runs the same filter on load.
+  var searchInput = document.getElementById('mgSearchInput');
+  var isDashboard = body.classList.contains('mg-dashboard-wide');
+
+  function filterRoster(query) {
+    var cards = document.querySelectorAll('.mg-dash-patient-grid .patient-card');
+    if (!cards.length) return;
+    var q = (query || '').trim().toLowerCase();
+    var anyVisible = false;
+    cards.forEach(function (card) {
+      var nameEl = card.querySelector('.name');
+      var name = nameEl ? nameEl.textContent.toLowerCase() : '';
+      var match = !q || name.indexOf(q) !== -1;
+      card.style.display = match ? '' : 'none';
+      if (match) anyVisible = true;
+    });
+    var grid = document.querySelector('.mg-dash-patient-grid');
+    var noResults = document.getElementById('mgSearchNoResults');
+    if (grid) grid.style.display = anyVisible || !q ? '' : 'none';
+    if (noResults) noResults.style.display = (q && !anyVisible) ? 'flex' : 'none';
+  }
+
+  if (isDashboard && searchInput) {
+    filterRoster(searchInput.value);
+    searchInput.addEventListener('input', function () {
+      filterRoster(searchInput.value);
+    });
+    var searchFormEl = document.getElementById('mgSearchForm');
+    if (searchFormEl) {
+      searchFormEl.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var rosterHead = document.getElementById('mgRoster');
+        if (rosterHead) rosterHead.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }
+})();
+</script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>

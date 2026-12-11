@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Register Patient — MediGuard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<div class="login-page">
+
+  <!-- ===== Left: illustration panel (same design language as login/signup) ===== -->
+  <section class="login-illustration">
+    <div class="login-illustration-bg" aria-hidden="true">
+      <span class="login-orb login-orb-1"></span>
+      <span class="login-orb login-orb-2"></span>
+      <span class="login-orb login-orb-3"></span>
+    </div>
+
+    <a class="login-brand" href="{{ url_for('dashboard') }}" style="text-decoration:none;">
+      <span class="login-brand-mark"><i class="bi bi-heart-pulse-fill"></i></span>
+      <span class="login-brand-word">MediGuard</span>
+    </a>
+
+    <div class="login-illustration-mid">
+      <p class="login-welcome-eyebrow">Patient Registration</p>
+      <h1>Add a new patient to start tracking their medication safety.</h1>
+      <p class="login-illustration-sub">
+        Every patient gets one persistent medication stack. Once they're
+        registered, every prescription you scan for them is checked against
+        everything they've ever been prescribed — not just today's slip.
+      </p>
+
+      <div class="login-badge-wrap" aria-hidden="true">
+        <span class="login-badge-glow"></span>
+        <span class="login-badge"><i class="bi bi-person-vcard-fill"></i></span>
+      </div>
+
+      <svg class="login-ecg" viewBox="0 0 340 46" preserveAspectRatio="none" aria-hidden="true">
+        <path class="login-ecg-track" d="M0,23 L120,23 L136,23 L146,4 L157,42 L168,14 L178,23 L340,23" />
+        <path class="login-ecg-pulse" d="M0,23 L120,23 L136,23 L146,4 L157,42 L168,14 L178,23 L340,23" />
+      </svg>
+
+      <div class="login-features">
+        <span class="login-feature"><i class="bi bi-capsule"></i> Cumulative interaction checking, not one-off scans</span>
+        <span class="login-feature"><i class="bi bi-camera-fill"></i> OCR-assisted prescription intake with manual review</span>
+        <span class="login-feature"><i class="bi bi-shield-check"></i> Automatic alerts on risky drug combinations</span>
+      </div>
+    </div>
+
+    <p class="login-illustration-foot">MediGuard &middot; Medication Safety Platform</p>
+  </section>
+
+  <!-- ===== Right: registration form ===== -->
+  <section class="login-panel-right">
+    <div class="mg-reg-wrap">
+
+      <div class="mg-reg-card" id="mgRegCard">
+        <a href="{{ url_for('dashboard') }}" class="mg-reg-back"><i class="bi bi-arrow-left"></i> Back to dashboard</a>
+
+        <p class="login-card-eyebrow">New patient</p>
+        <h2>Patient Registration</h2>
+        <p class="login-card-sub">Fill in the patient's basic details to create their record.</p>
+
+        <div class="mg-reg-avatar-row">
+          <div class="mg-reg-avatar" id="mgRegAvatar"><i class="bi bi-person-fill"></i></div>
+          <div>
+            <div class="mg-reg-avatar-name" id="mgRegAvatarName">New patient</div>
+            <div class="mg-reg-avatar-hint">Their avatar initial updates automatically as you type.</div>
+          </div>
+        </div>
+
+        <form class="mg-reg-form" id="mgRegForm" method="POST" action="{{ url_for('create_patient') }}" novalidate>
+          <div class="mg-reg-grid">
+            <div class="mg-float-field mg-reg-col-full">
+              <i class="bi bi-person-fill"></i>
+              <input type="text" id="regName" name="name" placeholder=" " required autocomplete="off" maxlength="120">
+              <label for="regName">Patient full name</label>
+            </div>
+
+            <div class="mg-float-field">
+              <i class="bi bi-calendar3"></i>
+              <input type="number" id="regAge" name="age" placeholder=" " min="0" max="120">
+              <label for="regAge">Age (years)</label>
+            </div>
+
+            <div class="mg-reg-info-chip">
+              <i class="bi bi-person-badge-fill"></i>
+              <div>
+                <div class="mg-reg-info-label">Registered by</div>
+                <div class="mg-reg-info-value">{{ session.get('user_name', 'Care Team') }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mg-reg-error" id="mgRegError">
+            <i class="bi bi-exclamation-triangle-fill"></i>
+            <span id="mgRegErrorText">Patient name is required.</span>
+          </div>
+
+          <div class="mg-reg-actions">
+            <a href="{{ url_for('dashboard') }}" class="mg-reg-cancel">Cancel</a>
+            <button type="submit" class="login-submit" id="mgRegSubmit">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span class="login-submit-label"><i class="bi bi-person-plus-fill"></i> Register Patient</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Success animation, shown in place of the card once registration succeeds -->
+      <div class="mg-reg-success" id="mgRegSuccess">
+        <div class="mg-reg-success-ring">
+          <div class="mg-reg-success-check"><i class="bi bi-check-lg"></i></div>
+        </div>
+        <div class="mg-reg-success-title">Patient added successfully!</div>
+        <div class="mg-reg-success-sub" id="mgRegSuccessSub">Continue by scanning the patient's prescription.</div>
+      </div>
+
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  var form = document.getElementById('mgRegForm');
+  var nameInput = document.getElementById('regName');
+  var avatarEl = document.getElementById('mgRegAvatar');
+  var avatarNameEl = document.getElementById('mgRegAvatarName');
+  var errorBox = document.getElementById('mgRegError');
+  var errorText = document.getElementById('mgRegErrorText');
+  var submitBtn = document.getElementById('mgRegSubmit');
+  var card = document.getElementById('mgRegCard');
+  var successEl = document.getElementById('mgRegSuccess');
+  // ---- Guided workflow: after registration, the next stop is the new
+  // patient's own Scan Prescription page (not the dashboard). The upload
+  // route is /patients/<id>/upload - id=0 here is just a placeholder we
+  // swap out once we know the real, freshly-created patient's id below.
+  // The route itself (upload_form in app.py) is completely untouched. ----
+  var uploadUrlTemplate = {{ url_for('upload_form', patient_id=0) | tojson }};
+
+  // ---- Live avatar preview (purely cosmetic, no data sent anywhere) ----
+  nameInput.addEventListener('input', function () {
+    var v = nameInput.value.trim();
+    avatarEl.innerHTML = v ? v.charAt(0).toUpperCase() : '<i class="bi bi-person-fill"></i>';
+    avatarNameEl.textContent = v || 'New patient';
+  });
+
+  function showError(message) {
+    errorText.textContent = message;
+    errorBox.classList.add('show');
+    card.style.animation = 'none';
+    // eslint-disable-next-line no-unused-expressions
+    card.offsetHeight;
+    card.style.animation = 'mgRegShake 0.4s ease';
+  }
+
+  function setLoading(isLoading) {
+    submitBtn.disabled = isLoading;
+    submitBtn.classList.toggle('is-loading', isLoading);
+  }
+
+  // ---- Submit via fetch so we can show a success animation and control
+  // the redirect target ourselves. The actual creation logic is entirely
+  // the existing, unmodified POST /patients route - this only changes
+  // where the browser ends up afterwards. If JS fails to load, the form
+  // still submits normally to the same route (existing behavior). ----
+  form.addEventListener('submit', function (evt) {
+    evt.preventDefault();
+    errorBox.classList.remove('show');
+
+    if (!nameInput.value.trim()) {
+      showError('Patient name is required.');
+      nameInput.focus();
+      return;
+    }
+
+    setLoading(true);
+    var formData = new FormData(form);
+
+    fetch(form.action, { method: 'POST', body: formData })
+      .then(function (response) {
+        setLoading(false);
+        // A successful create redirects to /patients/<id>; a validation
+        // failure redirects back to the dashboard ("/"). Fetch follows
+        // redirects automatically, so we inspect the final URL reached.
+        var patientMatch = response.url.match(/\/patients\/(\d+)/);
+        if (response.ok && patientMatch) {
+          var newPatientId = patientMatch[1];
+          var uploadUrl = uploadUrlTemplate.replace('/0/upload', '/' + newPatientId + '/upload');
+          // ---- Sequenced, non-overlapping swap: the card fades/shrinks
+          // out first; only once that transition has actually finished do
+          // we take it out of layout (display:none) and reveal the
+          // success notification. This guarantees the two are never
+          // visible at the same time, instead of crossfading on top of
+          // each other. Pure presentation timing - the redirect target
+          // and route are unchanged. ----
+          card.classList.add('mg-reg-hide');
+          window.setTimeout(function () {
+            card.style.display = 'none';
+            successEl.classList.add('show');
+          }, 320);
+          window.setTimeout(function () {
+            // Guided workflow: go straight to Scan Prescription for this
+            // patient (not the dashboard), carrying a flag the upload
+            // page reads to show the "Patient added successfully..."
+            // banner. Pure navigation - no backend route involved beyond
+            // the existing, unmodified GET /patients/<id>/upload.
+            window.location.href = uploadUrl + '?added=1';
+          }, 1700);
+        } else {
+          showError('Patient name is required.');
+        }
+      })
+      .catch(function () {
+        setLoading(false);
+        showError('Something went wrong. Please check your connection and try again.');
+      });
+  });
+})();
+</script>
+</body>
+</html>

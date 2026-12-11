@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Alert history — {{ patient.name }}{% endblock %}
+{% block content %}
+
+<div class="mg-page-header">
+  <div class="mg-page-header-main">
+    <div class="mg-page-icon"><i class="bi bi-bell-fill"></i></div>
+    <div>
+      <p class="eyebrow"><a href="{{ url_for('patient_detail', patient_id=patient.id) }}">&larr; {{ patient.name }}</a></p>
+      <h1>Interaction Alert History</h1>
+      <p class="mg-page-meta">
+        <i class="bi bi-info-circle"></i>
+        Every alert MediGuard has ever raised for {{ patient.name }}, most recent first —
+        including ones caught only because of the full cumulative stack.
+      </p>
+    </div>
+  </div>
+</div>
+
+{% if alerts %}
+{% for a in alerts %}
+<div class="alert-item">
+  <div class="pair">
+    <span class="risk-tag {{ a.severity }}">{{ a.severity }}</span>
+    &nbsp;{{ a.new_drug }} &times; {{ a.conflicting_drug }}
+  </div>
+  <div class="desc">{{ a.description }}</div>
+  <div class="src">source: {{ a.source }} &middot; {{ a.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+</div>
+{% endfor %}
+{% else %}
+<div class="empty-state">No alerts logged for this patient yet.</div>
+{% endif %}
+{% endblock %}

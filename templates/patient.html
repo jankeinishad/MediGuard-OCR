@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}{{ patient.name }} — MediGuard{% endblock %}
+{% block content %}
+
+<div class="mg-page-header">
+  <div class="mg-page-header-main">
+    <div class="mg-page-icon"><i class="bi bi-clipboard2-pulse-fill"></i></div>
+    <div>
+      <p class="eyebrow"><a href="{{ url_for('dashboard') }}">&larr; All patients</a></p>
+      <h1>{{ patient.name }}</h1>
+      <p class="mg-page-meta"><i class="bi bi-calendar3"></i> {{ patient.age or '—' }} years old</p>
+    </div>
+  </div>
+  <div class="mg-page-actions">
+    <a class="button" href="{{ url_for('upload_form', patient_id=patient.id) }}"><i class="bi bi-camera-fill"></i> Scan new prescription</a>
+    <a class="button secondary" href="{{ url_for('alerts_history', patient_id=patient.id) }}"><i class="bi bi-bell-fill"></i> Alert history</a>
+    <a class="button secondary" href="{{ url_for('patient_reports', patient_id=patient.id) }}"><i class="bi bi-bar-chart-fill"></i> Reports</a>
+    <a class="button secondary" href="{{ url_for('patient_reminders', patient_id=patient.id) }}"><i class="bi bi-alarm-fill"></i> Reminders</a>
+
+    <!-- ===== Actions menu: Edit Patient / Delete Patient. Edit Patient
+         has no backend behind it - there is no patient-update route in
+         app.py, and this task only authorizes backend changes for
+         deletion - so it's shown as a clearly-disabled "coming soon"
+         item rather than a fake working link. Delete Patient is the
+         real, fully-wired feature. ===== -->
+    <div class="dropdown mg-actions-menu">
+      <button class="button secondary dropdown-toggle" type="button" id="mgPatientActionsBtn"
+        data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="bi bi-three-dots"></i> Actions
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end mg-actions-dropdown" aria-labelledby="mgPatientActionsBtn">
+        <li>
+          <span class="dropdown-item disabled mg-actions-item" aria-disabled="true" tabindex="-1">
+            <i class="bi bi-pencil-square"></i> Edit Patient
+            <span class="mg-actions-soon">Coming soon</span>
+          </span>
+        </li>
+        <li><hr class="dropdown-divider"></li>
+        <li>
+          <button type="button" class="dropdown-item mg-actions-item mg-actions-danger" id="mgDeletePatientBtn"
+            data-bs-toggle="modal" data-bs-target="#deletePatientModal">
+            <i class="bi bi-trash3-fill"></i> Delete Patient
+          </button>
+        </li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     Delete confirmation modal. Bootstrap's Modal component (already
+     loaded site-wide, already used for review.html's resultModal) gives
+     ESC-to-close and click-outside-to-close for free, plus the
+     fade/scale transition below. Submitting the form is the ONLY way
+     deletion happens - there is no other trigger. ============================================================ -->
+<div class="modal fade" id="deletePatientModal" tabindex="-1" aria-labelledby="deletePatientModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content mg-delete-modal-content">
+      <div class="modal-header mg-delete-modal-header">
+        <div class="mg-delete-modal-icon"><i class="bi bi-exclamation-triangle-fill"></i></div>
+        <h5 class="modal-title" id="deletePatientModalLabel">Delete Patient?</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body mg-delete-modal-body">
+        <p>Are you sure you want to delete:</p>
+        <div class="mg-delete-modal-patient-name">{{ patient.name }}</div>
+        <p class="mg-delete-modal-warning">
+          This action will permanently remove this patient's associated prescriptions,
+          medication history and interaction alerts.
+        </p>
+        <p class="mg-delete-modal-final"><strong>This action cannot be undone.</strong></p>
+      </div>
+      <div class="modal-footer mg-delete-modal-footer">
+        <button type="button" class="button secondary" data-bs-dismiss="modal">Cancel</button>
+        <form method="POST" action="{{ url_for('delete_patient', patient_id=patient.id) }}" id="mgDeletePatientForm">
+          <button type="submit" class="button danger" id="mgConfirmDeleteBtn">
+            <i class="bi bi-trash3-fill"></i> Delete Patient
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2><i class="bi bi-sun-fill"></i> Today's reminders</h2>
+{% if reminders %}
+<div class="upload-panel">
+  {% for r in reminders %}
+  <div class="reminder-row">
+    <span><span class="reminder-type">{{ r.type }}</span>{{ r.drug_name }}
+      {% if r.type == 'dose' %} &middot; {{ r.dosage or '' }} &middot; {{ r.frequency }}{% endif %}
+    </span>
+    <span class="mg-reminder-days">
+      {% if r.type == 'refill' %}course ends in {{ r.days_left }} day{{ 's' if r.days_left != 1 else '' }}
+      {% else %}{{ r.days_left }} day{{ 's' if r.days_left != 1 else '' }} left{% endif %}
+    </span>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state">No active medications to remind about.</div>
+{% endif %}
+
+<h2><i class="bi bi-capsule"></i> Active medication stack</h2>
+{% if active_meds %}
+<div class="stack">
+  {% for m in active_meds %}
+  {% set total = (m.expiry_date() - m.start_date).days or 1 %}
+  {% set elapsed = (today - m.start_date).days %}
+  {% set pct = ((elapsed / total) * 100) | round(0, 'floor') %}
+  {% set mstatus = m.status(today) %}
+  <div class="stack-card med-status-card-{{ mstatus }}">
+    <div>
+      <div class="drug-name-row">
+        <span class="drug-name">{{ m.drug_name }}</span>
+        {% if mstatus == 'expiring_soon' %}
+        <span class="med-status-badge med-status-expiring"><span class="med-status-dot">🟡</span> Expiring Soon</span>
+        {% else %}
+        <span class="med-status-badge med-status-active"><span class="med-status-dot">🟢</span> Active</span>
+        {% endif %}
+      </div>
+      <div class="drug-meta">
+        {{ m.dosage or 'dosage n/a' }} &middot; {{ m.frequency or 'as directed' }} &middot;
+        Dr. {{ m.prescribing_doctor or 'unspecified' }} &middot; {{ m.source_visit }}
+      </div>
+      <div class="expiry-bar"><div class="expiry-bar-fill expiry-bar-fill-{{ mstatus }}" style="width:{{ pct if pct <= 100 else 100 }}%;"></div></div>
+      <div class="drug-meta"><strong>Start:</strong> {{ m.start_date }} &nbsp;&middot;&nbsp; <strong>Expiry:</strong> {{ m.expiry_date() }}</div>
+    </div>
+    <form method="POST" action="{{ url_for('delete_medication', med_id=m.id) }}" onsubmit="return confirm('Remove this entry?');">
+      <button type="submit" class="secondary sm">Remove</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state">No active medications. Scan a prescription to add one.</div>
+{% endif %}
+
+{% if expired_meds %}
+<h2><i class="bi bi-archive-fill"></i> Past medications</h2>
+<div class="stack expired-list">
+  {% for m in expired_meds %}
+  <div class="stack-card med-status-card-expired">
+    <div>
+      <div class="drug-name-row">
+        <span class="drug-name">{{ m.drug_name }}</span>
+        <span class="med-status-badge med-status-expired"><span class="med-status-dot">🔴</span> Expired</span>
+      </div>
+      <div class="drug-meta">{{ m.dosage or 'dosage n/a' }} &middot; {{ m.source_visit }}</div>
+      <div class="drug-meta"><strong>Start:</strong> {{ m.start_date }} &nbsp;&middot;&nbsp; <strong>Expiry:</strong> {{ m.expiry_date() }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<h2><i class="bi bi-shield-exclamation"></i> Recent interaction alerts</h2>
+{% if recent_alerts %}
+{% for a in recent_alerts %}
+<div class="alert-item">
+  <div class="pair">
+    <span class="risk-tag {{ a.severity }}">{{ a.severity }}</span>
+    &nbsp;{{ a.new_drug }} &times; {{ a.conflicting_drug }}
+  </div>
+  <div class="desc">{{ a.description }}</div>
+  <div class="src">source: {{ a.source }} &middot; {{ a.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+</div>
+{% endfor %}
+{% else %}
+<div class="empty-state">No interaction alerts logged yet.</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  // Prevent double-submitting the delete form (e.g. double-click) - the
+  // route itself is idempotent-safe either way (get_or_404 + delete),
+  // this is purely a UX guard so the button can't be clicked twice.
+  var form = document.getElementById("mgDeletePatientForm");
+  var btn = document.getElementById("mgConfirmDeleteBtn");
+  if (form && btn) {
+    form.addEventListener("submit", function () {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Deleting…';
+    });
+  }
+})();
+</script>
+{% endblock %}

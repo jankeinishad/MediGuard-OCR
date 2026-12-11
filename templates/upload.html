@@ -1,0 +1,534 @@
+{% extends "base.html" %}
+{% block title %}Scan prescription — {{ patient.name }}{% endblock %}
+{% block content %}
+
+<div class="mg-page-header mg-scan-header">
+  <div class="mg-page-header-main">
+    <div class="mg-page-icon"><i class="bi bi-camera-fill"></i></div>
+    <div>
+      <p class="eyebrow"><a href="{{ url_for('patient_detail', patient_id=patient.id) }}">&larr; {{ patient.name }}</a></p>
+      <h1>Scan a New Prescription</h1>
+      <p class="mg-page-meta">
+        <i class="bi bi-info-circle"></i>
+        Upload a photo or scan of the prescription. OCR will extract each drug line;
+        you'll review and correct before anything is saved to the stack.
+      </p>
+    </div>
+  </div>
+  <!-- ===== Medical illustration accent: purely decorative, same
+       animated-ECG technique already used on the login/signup pages
+       (.mg-splash-ecg), just reused here for visual consistency. ===== -->
+  <div class="mg-scan-illustration" aria-hidden="true">
+    <div class="mg-scan-illustration-icon"><i class="bi bi-prescription2"></i></div>
+    <svg class="mg-scan-ecg" viewBox="0 0 240 46" preserveAspectRatio="none">
+      <path class="mg-scan-ecg-track" d="M0,23 L80,23 L96,23 L106,4 L117,42 L128,14 L138,23 L240,23" />
+      <path class="mg-scan-ecg-pulse" d="M0,23 L80,23 L96,23 L106,4 L117,42 L128,14 L138,23 L240,23" />
+    </svg>
+  </div>
+</div>
+
+<!-- ===== Step indicator: reflects the real page-to-page flow (this
+     page -> processing overlay -> review page) - not a substitute for
+     the overlay's own message cycle below, which tracks OCR sub-stages
+     once submitted. Purely presentational; no navigation logic changes. ===== -->
+<div class="mg-steps-bar" role="list" aria-label="Scan prescription progress">
+  <div class="mg-steps-item is-active" role="listitem">
+    <span class="mg-steps-dot"><i class="bi bi-image-fill"></i></span>
+    <span class="mg-steps-label">Add Image</span>
+  </div>
+  <span class="mg-steps-line" aria-hidden="true"></span>
+  <div class="mg-steps-item" role="listitem">
+    <span class="mg-steps-dot"><i class="bi bi-cpu-fill"></i></span>
+    <span class="mg-steps-label">OCR Processing</span>
+  </div>
+  <span class="mg-steps-line" aria-hidden="true"></span>
+  <div class="mg-steps-item" role="listitem">
+    <span class="mg-steps-dot"><i class="bi bi-clipboard2-check-fill"></i></span>
+    <span class="mg-steps-label">Review &amp; Confirm</span>
+  </div>
+</div>
+
+<!-- ===== Guided-workflow toast: shown only when arriving straight from
+     patient registration (see add_patient.html, which appends ?added=1
+     after creating the patient). Purely a client-side, presentational
+     notification - reads a query param and renders/removes markup with
+     JS below. No backend route, session, or flash logic is touched;
+     this is a separate element from base.html's real Flask flash-stack. ===== -->
+<div class="mg-toast-container" id="mgToastContainer" aria-live="polite" aria-atomic="true"></div>
+
+<div class="upload-panel mg-scan-panel">
+  <form method="POST" action="{{ url_for('upload_prescription', patient_id=patient.id) }}" enctype="multipart/form-data" id="scanForm">
+
+    <div class="scan-mode-toggle" role="tablist" aria-label="Prescription image source">
+      <button type="button" class="scan-mode-btn is-active" id="scanModeUploadBtn" data-mode="upload" role="tab" aria-selected="true">
+        <i class="bi bi-upload"></i> Upload File
+      </button>
+      <button type="button" class="scan-mode-btn" id="scanModeCameraBtn" data-mode="camera" role="tab" aria-selected="false">
+        <i class="bi bi-camera-fill"></i> Scan with Camera
+      </button>
+    </div>
+
+    <!-- ===== Upload-file panel: large drag & drop dropzone. The actual
+         <input type="file" name="prescription_image"> the backend reads
+         is unchanged - a drop just programmatically assigns the dropped
+         file(s) to that same input via DataTransfer, exactly the way the
+         camera panel below already hands its captured photo to it. So
+         app.py / OCR see an ordinary file upload either way. ===== -->
+    <div class="scan-mode-panel" id="scanPanelUpload">
+      <div class="field">
+        <label for="prescription_image" class="mg-visually-hidden">Prescription image</label>
+        <div class="mg-dropzone" id="mgDropzone" tabindex="0" role="button"
+             aria-label="Upload prescription image: click to browse or drag and drop a file here">
+          <input type="file" id="prescription_image" name="prescription_image" accept="image/*" required>
+          <div class="mg-dropzone-empty" id="mgDropzoneEmpty">
+            <div class="mg-dropzone-icon"><i class="bi bi-cloud-arrow-up-fill"></i></div>
+            <div class="mg-dropzone-title">Drag &amp; drop the prescription image here</div>
+            <div class="mg-dropzone-sub">or click to browse your files &middot; JPG, PNG &middot; up to ~10MB</div>
+          </div>
+          <div class="mg-dropzone-preview" id="mgDropzonePreview" hidden>
+            <img id="mgDropzonePreviewImg" alt="Selected prescription preview">
+            <div class="mg-dropzone-file-info">
+              <div class="mg-dropzone-file-name" id="mgDropzoneFileName"></div>
+              <div class="mg-dropzone-file-meta" id="mgDropzoneFileMeta"></div>
+            </div>
+            <button type="button" class="mg-dropzone-change-btn" id="mgDropzoneChangeBtn">
+              <i class="bi bi-arrow-repeat"></i> Change image
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Camera panel — captured photo gets loaded into the SAME file
+         input above via DataTransfer, so it submits exactly like a normal
+         upload. Nothing about the OCR route or form field changes. ===== -->
+    <div class="scan-mode-panel" id="scanPanelCamera" hidden>
+      <div class="camera-box">
+        <div class="camera-stage">
+          <video id="cameraVideo" playsinline autoplay muted hidden></video>
+          <canvas id="cameraCanvas" hidden></canvas>
+          <img id="cameraPreviewImg" alt="Captured prescription preview" hidden>
+          <div class="camera-placeholder" id="cameraPlaceholder">
+            <i class="bi bi-camera-video"></i>
+            <p>Camera is off. Click "Open Camera" to start.</p>
+          </div>
+        </div>
+
+        <div class="camera-controls">
+          <button type="button" class="camera-btn" id="cameraOpenBtn">
+            <i class="bi bi-camera-video-fill"></i> Open Camera
+          </button>
+          <button type="button" class="camera-btn" id="cameraCaptureBtn" hidden>
+            <i class="bi bi-camera-fill"></i> Capture
+          </button>
+          <button type="button" class="camera-btn camera-btn-ghost" id="cameraRetakeBtn" hidden>
+            <i class="bi bi-arrow-counterclockwise"></i> Retake
+          </button>
+          <button type="button" class="camera-btn camera-btn-confirm" id="cameraUseBtn" hidden>
+            <i class="bi bi-check-circle-fill"></i> Use Image
+          </button>
+        </div>
+
+        <p class="camera-status" id="cameraStatus"></p>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="doctor"><i class="bi bi-person-badge-fill"></i> Prescribing doctor</label>
+      <input type="text" id="doctor" name="doctor" placeholder="e.g. Dr. Rao">
+    </div>
+    <div class="field">
+      <label for="visit_label"><i class="bi bi-building"></i> Visit label</label>
+      <input type="text" id="visit_label" name="visit_label" placeholder="e.g. Cardiology follow-up, 28 Jul">
+    </div>
+    <button type="submit" id="scanSubmitBtn"><i class="bi bi-upload"></i> Run OCR &amp; review</button>
+  </form>
+</div>
+
+<!-- Full-page processing overlay (premium: animated logo, spinner ring,
+     progress bar, cycling status message). Shown while the server runs OCR
+     on the submitted image; the form is a normal (non-AJAX) POST, so the
+     overlay simply stays up until the browser navigates to the review page
+     the server renders next. -->
+<div id="mgOverlay" class="mg-overlay" role="status" aria-live="polite" aria-label="Processing your prescription">
+  <div class="mg-overlay-card">
+    <div class="mg-overlay-logo-wrap" aria-hidden="true">
+      <span class="mg-overlay-logo-glow"></span>
+      <span class="mg-overlay-ring"></span>
+      <span class="mg-overlay-logo"><i class="bi bi-heart-pulse-fill"></i></span>
+    </div>
+    <div class="mg-overlay-title">Please wait</div>
+    <div class="mg-overlay-message" id="mgOverlayMessage">Uploading prescription&hellip;</div>
+    <div class="mg-overlay-progress" aria-hidden="true">
+      <div class="mg-overlay-progress-bar"></div>
+    </div>
+    <div class="mg-overlay-steps" id="mgOverlaySteps" aria-hidden="true">
+      <span class="is-active"></span><span></span><span></span><span></span><span></span>
+    </div>
+    <!-- Shown only if processing is taking unusually long, so the UI
+         never just sits there with no explanation or way out. -->
+    <p class="mg-overlay-slow-note" id="mgOverlaySlowNote" hidden>
+      This is taking longer than usual — the server may be busy or the
+      connection may be slow. You can keep waiting, or cancel and try again.
+    </p>
+    <button type="button" class="mg-overlay-cancel-btn" id="mgOverlayCancelBtn">
+      <i class="bi bi-x-lg"></i> Cancel
+    </button>
+  </div>
+</div>
+
+<script>
+(function () {
+  // ---- Guided-workflow banner: "Patient added successfully. Continue
+  // by scanning the prescription." shown only when arriving from the
+  // registration page (?added=1). Purely presentational - reads a query
+  // param, renders markup, then cleans the URL so a page refresh doesn't
+  // keep re-showing it. No route, session, or flash-session code touched. ----
+  // ---- Guided-workflow toast: "Patient added successfully!" / "Continue
+  // by scanning the prescription." shown only when arriving from the
+  // registration page (?added=1). Slides in top-right below the navbar,
+  // auto-dismisses, and can be closed early. Purely presentational -
+  // reads a query param, builds/removes DOM nodes, then cleans the URL
+  // so a refresh doesn't re-show it. No route/session/flash code touched. ----
+  (function showGuidedToastIfNeeded() {
+    var params = new URLSearchParams(window.location.search);
+    if (params.get("added") !== "1") return;
+
+    var container = document.getElementById("mgToastContainer");
+    if (container) {
+      var toast = document.createElement("div");
+      toast.className = "mg-toast mg-toast-success";
+      toast.setAttribute("role", "status");
+      toast.innerHTML =
+        '<div class="mg-toast-icon"><i class="bi bi-check-circle-fill"></i></div>' +
+        '<div class="mg-toast-body">' +
+          '<div class="mg-toast-title">Patient added successfully!</div>' +
+          '<div class="mg-toast-sub">Continue by scanning the prescription.</div>' +
+        "</div>" +
+        '<button type="button" class="mg-toast-close" aria-label="Dismiss notification"><i class="bi bi-x-lg"></i></button>';
+      container.appendChild(toast);
+
+      var AUTO_DISMISS_MS = 6000;
+      var dismissTimer = window.setTimeout(dismiss, AUTO_DISMISS_MS);
+
+      function dismiss() {
+        window.clearTimeout(dismissTimer);
+        toast.classList.add("mg-toast-leaving");
+        toast.addEventListener("animationend", function () { toast.remove(); }, { once: true });
+      }
+      toast.querySelector(".mg-toast-close").addEventListener("click", dismiss);
+    }
+
+    params.delete("added");
+    var cleanQuery = params.toString();
+    var cleanUrl = window.location.pathname + (cleanQuery ? "?" + cleanQuery : "");
+    window.history.replaceState({}, "", cleanUrl);
+  })();
+
+  var uploadBtn = document.getElementById("scanModeUploadBtn");
+  var cameraBtn = document.getElementById("scanModeCameraBtn");
+  var uploadPanel = document.getElementById("scanPanelUpload");
+  var cameraPanel = document.getElementById("scanPanelCamera");
+  var fileInput = document.getElementById("prescription_image");
+
+  // ---- Large drag & drop upload area. Populates the SAME <input
+  // name="prescription_image"> the backend already reads (via
+  // DataTransfer), so this is presentation only - no new form field,
+  // no change to what upload_prescription() receives. ----
+  var dropzone = document.getElementById("mgDropzone");
+  var dropzoneEmpty = document.getElementById("mgDropzoneEmpty");
+  var dropzonePreview = document.getElementById("mgDropzonePreview");
+  var dropzonePreviewImg = document.getElementById("mgDropzonePreviewImg");
+  var dropzoneFileName = document.getElementById("mgDropzoneFileName");
+  var dropzoneFileMeta = document.getElementById("mgDropzoneFileMeta");
+  var dropzoneChangeBtn = document.getElementById("mgDropzoneChangeBtn");
+
+  function formatFileSize(bytes) {
+    if (!bytes && bytes !== 0) return "";
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function showDropzonePreview(file) {
+    if (!file) return;
+    var url = URL.createObjectURL(file);
+    dropzonePreviewImg.src = url;
+    dropzoneFileName.textContent = file.name;
+    dropzoneFileMeta.textContent = formatFileSize(file.size) + (file.type ? " \u00b7 " + file.type : "");
+    dropzoneEmpty.hidden = true;
+    dropzonePreview.hidden = false;
+    dropzone.classList.add("has-file");
+  }
+
+  function clearDropzonePreview() {
+    dropzoneEmpty.hidden = false;
+    dropzonePreview.hidden = true;
+    dropzone.classList.remove("has-file");
+  }
+
+  function assignFileToInput(file) {
+    var dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+    showDropzonePreview(file);
+  }
+
+  // Click anywhere on the dropzone (except the "Change image" button)
+  // opens the native file picker, same as clicking the input directly.
+  dropzone.addEventListener("click", function (e) {
+    if (e.target.closest("#mgDropzoneChangeBtn")) return;
+    fileInput.click();
+  });
+  dropzone.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener("change", function () {
+    if (fileInput.files && fileInput.files[0]) showDropzonePreview(fileInput.files[0]);
+  });
+  dropzoneChangeBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    fileInput.value = "";
+    clearDropzonePreview();
+    fileInput.click();
+  });
+
+  ["dragenter", "dragover"].forEach(function (evt) {
+    dropzone.addEventListener(evt, function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      dropzone.classList.add("is-dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (evt) {
+    dropzone.addEventListener(evt, function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (evt === "dragleave" && dropzone.contains(e.relatedTarget)) return;
+      dropzone.classList.remove("is-dragover");
+    });
+  });
+  dropzone.addEventListener("drop", function (e) {
+    var files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files[0] && files[0].type.startsWith("image/")) {
+      assignFileToInput(files[0]);
+    }
+  });
+
+  var video = document.getElementById("cameraVideo");
+  var canvas = document.getElementById("cameraCanvas");
+  var previewImg = document.getElementById("cameraPreviewImg");
+  var placeholder = document.getElementById("cameraPlaceholder");
+  var openBtn = document.getElementById("cameraOpenBtn");
+  var captureBtn = document.getElementById("cameraCaptureBtn");
+  var retakeBtn = document.getElementById("cameraRetakeBtn");
+  var useBtn = document.getElementById("cameraUseBtn");
+  var statusEl = document.getElementById("cameraStatus");
+
+  var stream = null;
+  var capturedBlob = null;
+
+  function setStatus(msg, isError) {
+    statusEl.textContent = msg || "";
+    statusEl.classList.toggle("is-error", !!isError);
+  }
+
+  function stopStream() {
+    if (stream) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      stream = null;
+    }
+  }
+
+  // ---- Mode toggle (Upload File <-> Scan with Camera) ----
+  function setMode(mode) {
+    var camera = mode === "camera";
+    uploadBtn.classList.toggle("is-active", !camera);
+    cameraBtn.classList.toggle("is-active", camera);
+    uploadBtn.setAttribute("aria-selected", String(!camera));
+    cameraBtn.setAttribute("aria-selected", String(camera));
+    uploadPanel.hidden = camera;
+    cameraPanel.hidden = !camera;
+
+    if (!camera) {
+      // Leaving camera mode releases the webcam if it was open.
+      stopStream();
+    }
+  }
+  uploadBtn.addEventListener("click", function () { setMode("upload"); });
+  cameraBtn.addEventListener("click", function () { setMode("camera"); });
+
+  // ---- Open Camera ----
+  openBtn.addEventListener("click", function () {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus("Camera access isn't supported in this browser.", true);
+      return;
+    }
+    setStatus("Requesting camera access…");
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
+      .then(function (s) {
+        stream = s;
+        video.srcObject = stream;
+        video.hidden = false;
+        placeholder.hidden = true;
+        previewImg.hidden = true;
+        openBtn.hidden = true;
+        captureBtn.hidden = false;
+        retakeBtn.hidden = true;
+        useBtn.hidden = true;
+        setStatus("Camera live — line up the prescription and capture.");
+      })
+      .catch(function (err) {
+        setStatus("Couldn't access the camera: " + (err.message || err.name || "permission denied") + ".", true);
+      });
+  });
+
+  // ---- Capture ----
+  captureBtn.addEventListener("click", function () {
+    if (!stream) return;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(function (blob) {
+      if (!blob) {
+        setStatus("Could not capture image, please try again.", true);
+        return;
+      }
+      capturedBlob = blob;
+      previewImg.src = URL.createObjectURL(blob);
+      previewImg.hidden = false;
+      video.hidden = true;
+      captureBtn.hidden = true;
+      retakeBtn.hidden = false;
+      useBtn.hidden = false;
+      setStatus("Preview ready. Retake if it's blurry, or use this image.");
+    }, "image/jpeg", 0.92);
+  });
+
+  // ---- Retake ----
+  retakeBtn.addEventListener("click", function () {
+    capturedBlob = null;
+    previewImg.hidden = true;
+    video.hidden = false;
+    captureBtn.hidden = false;
+    retakeBtn.hidden = true;
+    useBtn.hidden = true;
+    setStatus("Camera live — line up the prescription and capture.");
+  });
+
+  // ---- Use Image: load the captured photo into the SAME file input the
+  // manual-upload flow uses, so app.py / OCR sees no difference at all. ----
+  useBtn.addEventListener("click", function () {
+    if (!capturedBlob) return;
+    var file = new File([capturedBlob], "camera-capture-" + Date.now() + ".jpg", { type: "image/jpeg" });
+    var dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+
+    stopStream();
+    setStatus("Image attached from camera. Ready to run OCR.");
+    useBtn.hidden = true;
+    retakeBtn.hidden = false;
+  });
+
+  // Release the camera if the user navigates away mid-capture.
+  window.addEventListener("beforeunload", stopStream);
+
+  // ---- Processing overlay: shown once the (real, non-AJAX) form submit
+  // is accepted by the browser, i.e. required fields already passed native
+  // validation. The overlay just stays up until the server finishes OCR
+  // and the browser navigates to the review page - no fetch, no backend
+  // change, purely a "please wait" presentation layer. Cancel uses
+  // window.stop() to actually abort the in-flight page load (a real,
+  // standard browser API - it stops a form-POST navigation exactly like
+  // it stops any other page load), then restores the form so the user
+  // can adjust and resubmit. If the server DOES return an error (see
+  // app.py's try/except around OCR), the browser navigates back to this
+  // same upload page with a flash error shown - the existing submit
+  // button on this page doubles as the "Retry" action. ----
+  var scanForm = document.getElementById("scanForm");
+  var submitBtn = document.getElementById("scanSubmitBtn");
+  var overlay = document.getElementById("mgOverlay");
+  var overlayMessageEl = document.getElementById("mgOverlayMessage");
+  var overlayStepEls = document.querySelectorAll("#mgOverlaySteps span");
+  var overlaySlowNote = document.getElementById("mgOverlaySlowNote");
+  var overlayCancelBtn = document.getElementById("mgOverlayCancelBtn");
+  var OVERLAY_MESSAGES = [
+    "Uploading prescription\u2026",
+    "Processing image\u2026",
+    "Extracting medicines\u2026",
+    "Analyzing prescription\u2026",
+    "Preparing results\u2026"
+  ];
+  var overlayStepTimer = null;
+  var overlaySlowTimer = null;
+  var uploadCancelled = false;
+
+  function showOverlayMessage(index) {
+    overlayMessageEl.textContent = OVERLAY_MESSAGES[index];
+    overlayMessageEl.classList.remove("mg-msg-swap");
+    void overlayMessageEl.offsetWidth;
+    overlayMessageEl.classList.add("mg-msg-swap");
+    overlayStepEls.forEach(function (dot, i) {
+      dot.classList.toggle("is-active", i === index);
+    });
+  }
+
+  function resetUploadUI() {
+    window.clearInterval(overlayStepTimer);
+    window.clearTimeout(overlaySlowTimer);
+    overlay.classList.remove("is-visible");
+    overlaySlowNote.hidden = true;
+    submitBtn.disabled = false;
+    submitBtn.classList.remove("is-loading");
+    var stepsItems = document.querySelectorAll(".mg-steps-item");
+    if (stepsItems[0]) { stepsItems[0].classList.add("is-active"); stepsItems[0].classList.remove("is-done"); }
+    if (stepsItems[1]) stepsItems[1].classList.remove("is-active");
+  }
+
+  overlayCancelBtn.addEventListener("click", function () {
+    uploadCancelled = true;
+    window.stop(); // aborts the in-flight form-POST page load
+    resetUploadUI();
+  });
+
+  scanForm.addEventListener("submit", function () {
+    // Native validation (required file input) already passed if we get here.
+    uploadCancelled = false;
+    submitBtn.disabled = true; // prevents duplicate submission on double-click
+    submitBtn.classList.add("is-loading");
+    overlay.classList.add("is-visible");
+
+    // Advance the page-level step indicator to "OCR Processing" - purely
+    // visual, mirrors the fact the browser is now waiting on the server's
+    // OCR + render-review-page response.
+    var stepsItems = document.querySelectorAll(".mg-steps-item");
+    if (stepsItems[0]) stepsItems[0].classList.remove("is-active");
+    if (stepsItems[0]) stepsItems[0].classList.add("is-done");
+    if (stepsItems[1]) stepsItems[1].classList.add("is-active");
+
+    var step = 0;
+    showOverlayMessage(step);
+    overlayStepTimer = window.setInterval(function () {
+      step = Math.min(step + 1, OVERLAY_MESSAGES.length - 1);
+      showOverlayMessage(step);
+      if (step === OVERLAY_MESSAGES.length - 1) window.clearInterval(overlayStepTimer);
+    }, 1300);
+
+    // Safety net: if we're still here after 15s, the server is either
+    // still genuinely working (large image, slow OCR) or something is
+    // stuck - either way the user gets an explanation and a way out
+    // instead of staring at a spinner with no context.
+    overlaySlowTimer = window.setTimeout(function () {
+      if (!uploadCancelled) overlaySlowNote.hidden = false;
+    }, 15000);
+    // No further stop/hide call on the success path: the page navigates
+    // away when the server responds with the rendered review page, which
+    // naturally removes the overlay along with the rest of this page.
+  });
+})();
+</script>
+{% endblock %}

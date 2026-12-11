@@ -1,0 +1,8 @@
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
+pytesseract==0.3.13
+Pillow==10.4.0
+rapidfuzz==3.9.7
+requests==2.32.3
+APScheduler==3.10.4
+reportlab==4.4.10  # server-side structured PDF generation for the Reports "Download PDF" feature

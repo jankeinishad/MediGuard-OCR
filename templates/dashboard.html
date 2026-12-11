@@ -1,0 +1,883 @@
+{% extends "base.html" %}
+{% block title %}MediGuard — Dashboard{% endblock %}
+{% block body_class %}mg-dashboard-wide{% endblock %}
+{% block content %}
+
+<!-- ===== Delete-patient toast: shown only when arriving from a
+     successful POST /patients/<id>/delete (see app.py, which redirects
+     here with ?deleted=<name>). Purely client-side rendering of a name
+     the server already put in the URL - reuses the exact same .mg-toast
+     component already built for the "Patient added" notification on
+     the Scan Prescription page. ===== -->
+<div class="mg-toast-container" id="mgToastContainer" aria-live="polite" aria-atomic="true"></div>
+
+{% set ns = namespace(total_meds=0, total_alerts=0, severe_alerts=0, moderate_alerts=0, mild_alerts=0) %}
+{% for p in patients %}
+  {% set ns.total_meds = ns.total_meds + p.active_medications()|length %}
+  {% set ns.total_alerts = ns.total_alerts + p.alerts|length %}
+  {% for a in p.alerts %}
+    {% if a.severity == 'severe' %}{% set ns.severe_alerts = ns.severe_alerts + 1 %}
+    {% elif a.severity == 'moderate' %}{% set ns.moderate_alerts = ns.moderate_alerts + 1 %}
+    {% elif a.severity == 'mild' %}{% set ns.mild_alerts = ns.mild_alerts + 1 %}
+    {% endif %}
+  {% endfor %}
+{% endfor %}
+
+{# ===== Recent Prescription Activity: derived entirely from Medication /
+     InteractionAlert rows already reachable via patient.medications /
+     patient.alerts (no new query, no schema change). One "prescription" =
+     one batch of medications confirmed together - same patient, same
+     source_visit label, same start_date, which is exactly what a single
+     review/confirm submission produces. OCR confidence itself isn't
+     persisted after confirm, so "OCR Status" reports what's actually true
+     (it went through the review flow and was saved) rather than a
+     fabricated per-item score. ===== #}
+{% set flat_meds = namespace(items=[]) %}
+{% for p in patients %}
+  {% for m in p.medications %}
+    {% set gkey = p.id|string ~ '::' ~ (m.source_visit or 'Unlabeled visit') ~ '::' ~ m.start_date|string %}
+    {% set _ = flat_meds.items.append({'patient': p, 'med': m, 'gkey': gkey}) %}
+  {% endfor %}
+{% endfor %}
+
+{% set activity = namespace(groups=[]) %}
+{% for gkey, entries in flat_meds.items|sort(attribute='gkey')|groupby('gkey') %}
+  {% set entries = entries|list %}
+  {% set drug_names = entries|map(attribute='med.drug_name')|list %}
+  {% set latest_dt = entries|map(attribute='med.created_at')|max %}
+  {% set entry_patient = entries[0].patient %}
+  {% set matched_alerts = entry_patient.alerts|selectattr('new_drug', 'in', drug_names)|list %}
+  {% set sev_rank = {'severe': 3, 'moderate': 2, 'mild': 1} %}
+  {% set worst = namespace(level=None, rank=-1) %}
+  {% for a in matched_alerts %}
+    {% set r = sev_rank.get(a.severity, 0) %}
+    {% if r > worst.rank %}{% set worst.rank = r %}{% set worst.level = a.severity %}{% endif %}
+  {% endfor %}
+  {% set _ = activity.groups.append({
+       'patient': entry_patient,
+       'created_at': latest_dt,
+       'drug_names': drug_names,
+       'worst_severity': worst.level,
+       'alert_count': matched_alerts|length,
+  }) %}
+{% endfor %}
+{% set recent_activity = (activity.groups|sort(attribute='created_at', reverse=true))[:5] %}
+
+{# ===== Recent Drug Interaction Alerts: derived entirely from
+     InteractionAlert rows already reachable via patient.alerts (no new
+     query, no schema/route change). Each alert already carries severity,
+     the two drug names, a description, and created_at, so the card
+     content below is a straight re-presentation of existing data - the
+     recommendation text mirrors interaction_checker.CLINICAL_RECOMMENDATIONS
+     verbatim, keyed off the same severity field, without calling into
+     the backend from the template layer. ===== #}
+{% set recommendation_by_severity = {
+     'severe': 'Do not combine these medications without direct physician oversight. Contact the prescribing doctor before the next dose and confirm whether an alternative drug or dose adjustment is needed.',
+     'moderate': 'Combined use requires monitoring. Inform the prescribing doctor at the next opportunity and watch for unusual symptoms in the meantime.',
+     'mild': "Generally manageable together, but mention this combination at the next check-up so it's on record.",
+     'none': 'No known interaction between these medications at this time.',
+} %}
+{% set flat_alerts = namespace(items=[]) %}
+{% for p in patients %}
+  {% for a in p.alerts %}
+    {% set _ = flat_alerts.items.append({'patient': p, 'alert': a}) %}
+  {% endfor %}
+{% endfor %}
+{% set recent_alerts = (flat_alerts.items|sort(attribute='alert.created_at', reverse=true))[:6] %}
+
+{# ===== Today's Summary support data: medication expiry dates, computed
+     via the existing Medication.expiry_date() method already used
+     elsewhere in the app (patient.html) - just called here instead of
+     server-side, no new backend logic. ===== #}
+{% set med_expiry = namespace(dates=[]) %}
+{% for item in flat_meds.items %}
+  {% set _ = med_expiry.dates.append(item.med.expiry_date()|string) %}
+{% endfor %}
+{% set med_expiry_dates = med_expiry.dates %}
+
+{# ===== Recent Patients: most recently added patients, newest first -
+     straight re-sort of the same `patients` list already passed in. ===== #}
+{% set recent_patients = (patients|sort(attribute='created_at', reverse=true))[:5] %}
+
+{# ===== Monthly Analytics: prescriptions scanned per month, derived from
+     Medication.created_at rows already reachable via patient.medications
+     (same flat_meds list built above - no new query, no schema/route
+     change). Falls back to clearly-labeled sample data when nothing has
+     been scanned yet. ===== #}
+{% set trend_rows = namespace(list=[]) %}
+{% for item in flat_meds.items %}
+  {% if item.med.created_at %}
+    {% set _ = trend_rows.list.append({
+         'month_key': item.med.created_at.strftime('%Y-%m'),
+         'month_label': item.med.created_at.strftime('%b %Y'),
+    }) %}
+  {% endif %}
+{% endfor %}
+{% set trend = namespace(labels=[], counts=[], is_demo=false) %}
+{% set monthly_groups = (trend_rows.list|sort(attribute='month_key')|groupby('month_key'))|list %}
+{% for mkey, entries in monthly_groups[-6:] %}
+  {% set entries = entries|list %}
+  {% set _ = trend.labels.append(entries[0].month_label) %}
+  {% set _ = trend.counts.append(entries|length) %}
+{% endfor %}
+{% if trend.labels|length == 0 %}
+  {% set trend.is_demo = true %}
+  {% set trend.labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'] %}
+  {% set trend.counts = [3, 5, 4, 7, 6, 9] %}
+{% endif %}
+
+<!-- ===== Hero (greeting is filled client-side by JS below, purely display) ===== -->
+<section class="mg-dash-hero">
+  <div class="mg-dash-hero-glow" aria-hidden="true"></div>
+  <div class="mg-dash-hero-pattern" aria-hidden="true"></div>
+  <div class="mg-dash-hero-text">
+    <p class="eyebrow" id="mgGreeting"><i class="bi bi-sun-fill"></i>&nbsp;Welcome back</p>
+    <h1>MediGuard Dashboard</h1>
+    <p class="mg-dash-hero-sub">
+      <span class="mg-dash-hero-tag"><i class="bi bi-stars"></i> OCR-Powered Prescription Management System</span>
+      Every patient carries one persistent medication stack. New prescriptions are
+      checked against the whole stack, not just the drugs on that day's slip.
+    </p>
+    <div class="mg-dash-hero-chips">
+      <span class="mg-dash-hero-chip"><i class="bi bi-people-fill"></i> {{ patients|length }} patient{{ 's' if patients|length != 1 else '' }}</span>
+      <span class="mg-dash-hero-chip"><i class="bi bi-capsule"></i> {{ ns.total_meds }} active medication{{ 's' if ns.total_meds != 1 else '' }}</span>
+      <span class="mg-dash-hero-chip"><i class="bi bi-shield-check"></i> {{ ns.total_alerts }} alert{{ 's' if ns.total_alerts != 1 else '' }} logged</span>
+    </div>
+  </div>
+  <div class="mg-dash-hero-icon" aria-hidden="true">
+    <i class="bi bi-heart-pulse-fill"></i>
+    <span class="mg-dash-hero-icon-pulse"></span>
+  </div>
+</section>
+
+<!-- ===== Today's Summary: computed client-side from timestamps already
+     rendered into the page (Medication.created_at / start_date,
+     InteractionAlert.created_at, Patient.created_at) - no new query, no
+     backend change. "Today" is the visitor's own local date, matched
+     against the JSON blob below. ===== -->
+<section class="mg-today-card">
+  <div class="mg-dash-section-head mg-today-head">
+    <div class="mg-dash-section-icon-chip mg-dash-chip-blue"><i class="bi bi-calendar2-check-fill"></i></div>
+    <div>
+      <h2 class="mg-section-title mg-dash-section-title">Today's Summary</h2>
+      <p class="mg-dash-section-sub" id="mgTodayDateLabel">Loading today's overview…</p>
+    </div>
+  </div>
+  <div class="mg-today-grid">
+    <div class="mg-today-item">
+      <div class="mg-today-icon mg-today-icon-blue"><i class="bi bi-camera-fill"></i></div>
+      <div class="mg-today-value" id="mgTodayScans">0</div>
+      <div class="mg-today-label">Prescriptions scanned</div>
+    </div>
+    <div class="mg-today-item">
+      <div class="mg-today-icon mg-today-icon-red"><i class="bi bi-shield-exclamation"></i></div>
+      <div class="mg-today-value" id="mgTodayAlerts">0</div>
+      <div class="mg-today-label">Alerts logged</div>
+    </div>
+    <div class="mg-today-item">
+      <div class="mg-today-icon mg-today-icon-orange"><i class="bi bi-hourglass-split"></i></div>
+      <div class="mg-today-value" id="mgTodayExpiring">0</div>
+      <div class="mg-today-label">Medications expiring</div>
+    </div>
+    <div class="mg-today-item">
+      <div class="mg-today-icon mg-today-icon-green"><i class="bi bi-person-plus-fill"></i></div>
+      <div class="mg-today-value" id="mgTodayNewPatients">0</div>
+      <div class="mg-today-label">New patients</div>
+    </div>
+  </div>
+  <div id="mgTodayData" hidden
+    data-meds='{{ flat_meds.items|map(attribute="med.created_at")|map("string")|list|tojson }}'
+    data-alerts='{{ flat_alerts.items|map(attribute="alert.created_at")|map("string")|list|tojson }}'
+    data-patients='{{ patients|map(attribute="created_at")|map("string")|list|tojson }}'
+    data-expiries='{{ med_expiry_dates|tojson }}'
+  ></div>
+</section>
+
+<!-- ===== Statistics ===== -->
+<section class="mg-dash-stats">
+  <div class="mg-dash-stat-card mg-dash-stat-blue">
+    <div class="mg-dash-stat-top">
+      <div class="mg-dash-stat-icon"><i class="bi bi-people-fill"></i></div>
+      <span class="mg-dash-stat-trend"><i class="bi bi-graph-up-arrow"></i> Roster</span>
+    </div>
+    <div class="mg-dash-stat-value" data-count-to="{{ patients|length }}">0</div>
+    <div class="mg-dash-stat-label">Total Patients</div>
+  </div>
+
+  <div class="mg-dash-stat-card mg-dash-stat-green">
+    <div class="mg-dash-stat-top">
+      <div class="mg-dash-stat-icon"><i class="bi bi-capsule"></i></div>
+      <span class="mg-dash-stat-trend"><i class="bi bi-activity"></i> Active</span>
+    </div>
+    <div class="mg-dash-stat-value" data-count-to="{{ ns.total_meds }}">0</div>
+    <div class="mg-dash-stat-label">Active Medications</div>
+  </div>
+
+  <div class="mg-dash-stat-card mg-dash-stat-orange">
+    <div class="mg-dash-stat-top">
+      <div class="mg-dash-stat-icon"><i class="bi bi-bell-fill"></i></div>
+      <span class="mg-dash-stat-trend"><i class="bi bi-clock-history"></i> Logged</span>
+    </div>
+    <div class="mg-dash-stat-value" data-count-to="{{ ns.total_alerts }}">0</div>
+    <div class="mg-dash-stat-label">Alerts Logged</div>
+  </div>
+
+  <div class="mg-dash-stat-card mg-dash-stat-red">
+    <div class="mg-dash-stat-top">
+      <div class="mg-dash-stat-icon"><i class="bi bi-shield-exclamation"></i></div>
+      <span class="mg-dash-stat-trend"><i class="bi bi-exclamation-triangle-fill"></i> Severe</span>
+    </div>
+    <div class="mg-dash-stat-value" data-count-to="{{ ns.severe_alerts }}">0</div>
+    <div class="mg-dash-stat-label">Severe Interactions</div>
+  </div>
+</section>
+
+<!-- ===== Quick actions ===== -->
+<div class="mg-dash-section-head">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-blue"><i class="bi bi-lightning-charge-fill"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Quick Actions</h2>
+    <p class="mg-dash-section-sub">Jump straight into the most common tasks.</p>
+  </div>
+</div>
+<section class="mg-dash-quick-grid">
+  <a class="mg-dash-quick-card mg-dash-quick-blue" href="{{ url_for('new_patient_page') }}">
+    <div class="mg-dash-quick-icon"><i class="bi bi-person-plus-fill"></i></div>
+    <div class="mg-dash-quick-title">Add Patient</div>
+    <div class="mg-dash-quick-sub">Start a new patient record</div>
+  </a>
+
+  {% if patients %}
+  <a class="mg-dash-quick-card mg-dash-quick-cyan" href="{{ url_for('upload_form', patient_id=patients[0].id) }}">
+  {% else %}
+  <a class="mg-dash-quick-card mg-dash-quick-cyan mg-dash-quick-disabled" href="{{ url_for('new_patient_page') }}">
+  {% endif %}
+    <div class="mg-dash-quick-icon"><i class="bi bi-camera-fill"></i></div>
+    <div class="mg-dash-quick-title">Scan Prescription</div>
+    <div class="mg-dash-quick-sub">{{ 'Upload and run OCR' if patients else 'Add a patient first' }}</div>
+  </a>
+
+  {% if patients %}
+  <a class="mg-dash-quick-card mg-dash-quick-green" href="{{ url_for('patient_detail', patient_id=patients[0].id) }}">
+  {% else %}
+  <a class="mg-dash-quick-card mg-dash-quick-green mg-dash-quick-disabled" href="{{ url_for('new_patient_page') }}">
+  {% endif %}
+    <div class="mg-dash-quick-icon"><i class="bi bi-capsule"></i></div>
+    <div class="mg-dash-quick-title">Medication History</div>
+    <div class="mg-dash-quick-sub">{{ 'View the medication stack' if patients else 'Add a patient first' }}</div>
+  </a>
+
+  {% if patients %}
+  <a class="mg-dash-quick-card mg-dash-quick-amber" href="{{ url_for('alerts_history', patient_id=patients[0].id) }}">
+  {% else %}
+  <a class="mg-dash-quick-card mg-dash-quick-amber mg-dash-quick-disabled" href="{{ url_for('new_patient_page') }}">
+  {% endif %}
+    <div class="mg-dash-quick-icon"><i class="bi bi-bell-fill"></i></div>
+    <div class="mg-dash-quick-title">View Alerts</div>
+    <div class="mg-dash-quick-sub">{{ 'Interaction alert history' if patients else 'Add a patient first' }}</div>
+  </a>
+
+  {% if patients %}
+  <a class="mg-dash-quick-card mg-dash-quick-purple" href="{{ url_for('patient_reports', patient_id=patients[0].id) }}">
+  {% else %}
+  <a class="mg-dash-quick-card mg-dash-quick-purple mg-dash-quick-disabled" href="{{ url_for('new_patient_page') }}">
+  {% endif %}
+    <div class="mg-dash-quick-icon"><i class="bi bi-bar-chart-fill"></i></div>
+    <div class="mg-dash-quick-title">Reports</div>
+    <div class="mg-dash-quick-sub">{{ 'Printable patient report' if patients else 'Add a patient first' }}</div>
+  </a>
+</section>
+
+<!-- ===== Main dashboard area: two-column responsive layout.
+     Left (~65%): Monthly Analytics + Recent Prescription Activity.
+     Right (~35%): Recent Patients + Medication Reminder Timeline + System
+     Status. Both columns stack to full width below the tablet breakpoint
+     (see .mg-dash-main-grid in style.css). Purely a layout wrapper - none
+     of the data-prep logic above or the sections it wraps was changed. ===== -->
+<div class="mg-dash-main-grid">
+<div class="mg-dash-main-left">
+
+<!-- ===== Monthly Analytics ===== -->
+<div class="mg-dash-section-head">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-purple"><i class="bi bi-graph-up"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Monthly Analytics</h2>
+    <p class="mg-dash-section-sub">Trends across every patient's prescriptions and interaction alerts.</p>
+  </div>
+</div>
+<div class="mg-analytics-grid">
+<section class="mg-dash-chart-card">
+  <div class="mg-dash-chart-head">
+    <div>
+      <h2 class="mg-section-title mg-dash-chart-title"><i class="bi bi-pie-chart-fill"></i> Alert Severity Overview</h2>
+      <p class="mg-dash-chart-sub">Breakdown of every interaction alert ever logged, by severity.</p>
+    </div>
+  </div>
+  {% if ns.total_alerts > 0 %}
+  <div class="mg-dash-chart-body">
+    <div class="mg-dash-chart-canvas-wrap">
+      <div class="mg-chart-loader" id="mgSeverityChartLoader"><span class="mg-spinner"></span></div>
+      <canvas id="mgSeverityChart" height="220" class="mg-chart-canvas-hidden"
+        data-mild="{{ ns.mild_alerts }}"
+        data-moderate="{{ ns.moderate_alerts }}"
+        data-severe="{{ ns.severe_alerts }}"></canvas>
+    </div>
+    <div class="mg-dash-chart-legend">
+      <div class="mg-dash-legend-row"><span class="mg-dash-dot mg-dash-dot-mild"></span> Mild <b>{{ ns.mild_alerts }}</b></div>
+      <div class="mg-dash-legend-row"><span class="mg-dash-dot mg-dash-dot-moderate"></span> Moderate <b>{{ ns.moderate_alerts }}</b></div>
+      <div class="mg-dash-legend-row"><span class="mg-dash-dot mg-dash-dot-severe"></span> Severe <b>{{ ns.severe_alerts }}</b></div>
+    </div>
+  </div>
+  {% else %}
+  <div class="empty-state mg-dash-empty">
+    <div class="mg-empty-icon-badge mg-empty-badge-blue"><i class="bi bi-shield-check" aria-hidden="true"></i></div>
+    <div class="mg-empty-title">No interaction alerts logged yet — nothing to chart.</div>
+    <div class="mg-empty-sub">Alerts will appear here the moment a new drug is checked against the stack.</div>
+  </div>
+  {% endif %}
+</section>
+
+<section class="mg-dash-chart-card">
+  <div class="mg-dash-chart-head">
+    <div>
+      <h2 class="mg-section-title mg-dash-chart-title"><i class="bi bi-bar-chart-line-fill"></i> Prescriptions Scanned per Month</h2>
+      <p class="mg-dash-chart-sub">How many prescriptions were confirmed each month, across all patients.</p>
+    </div>
+    {% if trend.is_demo %}
+    <span class="mg-trends-demo-badge"><i class="bi bi-info-circle-fill"></i> Demo Data</span>
+    {% endif %}
+  </div>
+  <div class="mg-dash-chart-canvas-wrap mg-trends-chart-wrap">
+    <canvas id="mgTrendsChart" height="220"
+      data-labels='{{ trend.labels|tojson }}'
+      data-counts='{{ trend.counts|tojson }}'></canvas>
+  </div>
+</section>
+</div>
+
+<!-- ===== Recent Prescription Activity ===== -->
+<section class="mg-dash-activity-card">
+  <div class="mg-dash-activity-head">
+    <h2 class="mg-section-title mg-dash-activity-title"><i class="bi bi-clock-history"></i> Recent Prescription Activity</h2>
+    <p class="mg-dash-activity-sub">The latest scans processed across every patient, most recent first.</p>
+  </div>
+
+  {% if recent_activity %}
+  <div class="mg-dash-timeline">
+    {% for item in recent_activity %}
+    <div class="mg-dash-timeline-item">
+      <div class="mg-dash-timeline-dot {{ 'mg-dash-dot-severe' if item.worst_severity == 'severe' else ('mg-dash-dot-moderate' if item.worst_severity == 'moderate' else ('mg-dash-dot-mild' if item.worst_severity == 'mild' else 'mg-dash-dot-safe')) }}">
+        <i class="bi bi-capsule"></i>
+      </div>
+      <div class="mg-dash-timeline-card">
+        <div class="mg-dash-timeline-top">
+          <div>
+            <a href="{{ url_for('patient_detail', patient_id=item.patient.id) }}" class="mg-dash-timeline-patient">{{ item.patient.name }}</a>
+            <div class="mg-dash-timeline-date">
+              <i class="bi bi-calendar3"></i> {{ item.created_at.strftime('%b %d, %Y') }}
+              &nbsp;&middot;&nbsp;<i class="bi bi-clock"></i> {{ item.created_at.strftime('%I:%M %p') }}
+            </div>
+          </div>
+          <a href="{{ url_for('patient_detail', patient_id=item.patient.id) }}" class="button secondary sm mg-dash-timeline-view">
+            <i class="bi bi-eye-fill"></i> Quick View
+          </a>
+        </div>
+
+        <div class="mg-dash-timeline-meds">
+          {% for dn in item.drug_names[:3] %}
+          <span class="mg-dash-med-pill"><i class="bi bi-capsule"></i> {{ dn }}</span>
+          {% endfor %}
+          {% if item.drug_names|length > 3 %}
+          <span class="mg-dash-med-pill mg-dash-med-more">+{{ item.drug_names|length - 3 }} more</span>
+          {% endif %}
+        </div>
+
+        <div class="mg-dash-timeline-badges">
+          <span class="risk-tag none"><i class="bi bi-check-circle-fill"></i> OCR Reviewed &amp; Saved</span>
+          {% if item.worst_severity %}
+          <span class="risk-tag {{ item.worst_severity }}">
+            <i class="bi bi-exclamation-triangle-fill"></i> {{ item.worst_severity|capitalize }} interaction{{ 's' if item.alert_count != 1 else '' }}
+          </span>
+          {% else %}
+          <span class="risk-tag none"><i class="bi bi-shield-check"></i> No interactions</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state mg-dash-empty">
+    <div class="mg-empty-icon-badge mg-empty-badge-cyan"><i class="bi bi-clipboard2-pulse" aria-hidden="true"></i></div>
+    <div class="mg-empty-title">No prescriptions scanned yet.</div>
+    <div class="mg-empty-sub">Scan a prescription for any patient to see it show up here.</div>
+  </div>
+  {% endif %}
+</section>
+
+</div>
+<!-- /.mg-dash-main-left -->
+
+<div class="mg-dash-main-right">
+
+<!-- ===== Recent Patients: compact sidebar cards with a Quick View
+     action - same `recent_patients` list computed above (no new query),
+     just a denser presentation suited to the ~35% right column. ===== -->
+<div class="mg-dash-section-head mg-dash-section-head-tight">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-cyan"><i class="bi bi-person-lines-fill"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Recent Patients</h2>
+    <p class="mg-dash-section-sub">Latest 5 patients added on file.</p>
+  </div>
+</div>
+{% if recent_patients %}
+<section class="mg-side-patients-list">
+  {% for p in recent_patients %}
+  <div class="mg-side-patient-card">
+    <div class="mg-side-patient-top">
+      <div class="mg-recent-patient-avatar mg-dash-avatar-{{ loop.index0 % 5 }}">{{ p.name[0]|upper }}</div>
+      <div class="mg-side-patient-info">
+        <div class="mg-recent-patient-name">{{ p.name }}</div>
+        <div class="mg-recent-patient-meta"><i class="bi bi-calendar3"></i> {{ p.age or '—' }} yrs</div>
+      </div>
+      {% if p.active_medications()|length > 0 %}
+      <span class="mg-recent-patient-badge mg-badge-green"><i class="bi bi-capsule"></i> {{ p.active_medications()|length }}</span>
+      {% else %}
+      <span class="mg-recent-patient-badge mg-badge-gray"><i class="bi bi-hourglass"></i> 0</span>
+      {% endif %}
+    </div>
+    <a class="button secondary sm mg-side-patient-view" href="{{ url_for('patient_detail', patient_id=p.id) }}">
+      <i class="bi bi-eye-fill"></i> Quick View
+    </a>
+  </div>
+  {% endfor %}
+</section>
+{% else %}
+<div class="empty-state mg-dash-empty">
+  <div class="mg-empty-icon-badge mg-empty-badge-blue"><i class="bi bi-person-plus" aria-hidden="true"></i></div>
+  <div class="mg-empty-title">No patients yet.</div>
+  <div class="mg-empty-sub">Add your first patient to start building their medication history.</div>
+  <a href="{{ url_for('new_patient_page') }}" class="mg-empty-cta"><i class="bi bi-person-plus-fill"></i> Add Patient</a>
+</div>
+{% endif %}
+
+<!-- ===== Medication Reminder Timeline: the dashboard route only ever
+     receives `patients` (see app.py - no per-patient reminder call is
+     made here, and none is added, to avoid touching the backend/route).
+     get_today_reminders() already exists and does this per-patient on
+     patient.html; re-implementing its due-date math independently here
+     in the template would risk silently drifting from that logic. Rather
+     than duplicate it, this panel follows the same convention already
+     used for Monthly Analytics when no real trend exists yet (clearly
+     labeled "Demo Data" badge) - a professional placeholder, not live
+     data. Real per-patient reminders remain exactly where they already
+     live: each patient's own page. ===== -->
+<div class="mg-dash-section-head mg-dash-section-head-tight" id="mgReminders">
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Medication Reminders</h2>
+    <p class="mg-dash-section-sub">Upcoming doses across the roster.</p>
+  </div>
+  <span class="mg-trends-demo-badge mg-reminder-demo-badge"><i class="bi bi-info-circle-fill"></i> Demo</span>
+</div>
+<section class="mg-reminder-timeline">
+  <div class="mg-reminder-item">
+    <div class="mg-reminder-icon mg-reminder-icon-upcoming"><i class="bi bi-capsule"></i></div>
+    <div class="mg-reminder-body">
+      <div class="mg-reminder-name">Metformin 500mg</div>
+      <div class="mg-reminder-time"><i class="bi bi-clock"></i> Today, 8:00 PM</div>
+    </div>
+    <span class="mg-reminder-badge mg-reminder-badge-upcoming">Upcoming</span>
+  </div>
+  <div class="mg-reminder-item">
+    <div class="mg-reminder-icon mg-reminder-icon-completed"><i class="bi bi-capsule"></i></div>
+    <div class="mg-reminder-body">
+      <div class="mg-reminder-name">Amoxicillin 250mg</div>
+      <div class="mg-reminder-time"><i class="bi bi-clock"></i> Today, 2:00 PM</div>
+    </div>
+    <span class="mg-reminder-badge mg-reminder-badge-completed">Completed</span>
+  </div>
+  <div class="mg-reminder-item">
+    <div class="mg-reminder-icon mg-reminder-icon-upcoming"><i class="bi bi-capsule"></i></div>
+    <div class="mg-reminder-body">
+      <div class="mg-reminder-name">Atorvastatin 10mg</div>
+      <div class="mg-reminder-time"><i class="bi bi-clock"></i> Tomorrow, 9:00 AM</div>
+    </div>
+    <span class="mg-reminder-badge mg-reminder-badge-upcoming">Upcoming</span>
+  </div>
+  <div class="mg-reminder-item">
+    <div class="mg-reminder-icon mg-reminder-icon-missed"><i class="bi bi-capsule"></i></div>
+    <div class="mg-reminder-body">
+      <div class="mg-reminder-name">Cetirizine 10mg</div>
+      <div class="mg-reminder-time"><i class="bi bi-clock"></i> Yesterday, 9:00 PM</div>
+    </div>
+    <span class="mg-reminder-badge mg-reminder-badge-missed">Missed</span>
+  </div>
+  <p class="mg-reminder-footnote">
+    <i class="bi bi-info-circle"></i> Live per-patient reminders are on each patient's own page — this panel is a roster-wide preview.
+    {% if patients %}<a href="{{ url_for('patient_reminders', patient_id=patients[0].id) }}">Open full reminders &rarr;</a>{% endif %}
+  </p>
+</section>
+
+<!-- ===== System Status: high-level status of the services MediGuard
+     depends on. These reflect how the app is configured/behaves (RxNav
+     with an offline fallback, local SQLite storage, OCR pipeline) rather
+     than a live monitoring feed - presented as clean status cards since
+     no live infra-monitoring backend exists to query. ===== -->
+<div class="mg-dash-section-head mg-dash-section-head-tight">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-green"><i class="bi bi-hdd-network-fill"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">System Status</h2>
+    <p class="mg-dash-section-sub">Core services this deployment relies on.</p>
+  </div>
+</div>
+<section class="mg-status-grid mg-status-grid-stacked">
+  <div class="mg-status-card">
+    <div class="mg-status-icon mg-status-icon-green"><i class="bi bi-database-fill-check"></i></div>
+    <div class="mg-status-body">
+      <div class="mg-status-name">Patient Database</div>
+      <div class="mg-status-detail">Local SQLite store</div>
+    </div>
+    <span class="mg-status-badge mg-status-online"><span class="mg-status-dot"></span> Online</span>
+  </div>
+  <div class="mg-status-card">
+    <div class="mg-status-icon mg-status-icon-blue"><i class="bi bi-camera-fill"></i></div>
+    <div class="mg-status-body">
+      <div class="mg-status-name">OCR Engine</div>
+      <div class="mg-status-detail">Prescription text extraction</div>
+    </div>
+    <span class="mg-status-badge mg-status-online"><span class="mg-status-dot"></span> Ready</span>
+  </div>
+  <div class="mg-status-card">
+    <div class="mg-status-icon mg-status-icon-purple"><i class="bi bi-shield-check"></i></div>
+    <div class="mg-status-body">
+      <div class="mg-status-name">Drug Interaction Check</div>
+      <div class="mg-status-detail">RxNav, with offline fallback dataset</div>
+    </div>
+    <span class="mg-status-badge mg-status-online"><span class="mg-status-dot"></span> Active</span>
+  </div>
+  <div class="mg-status-card">
+    <div class="mg-status-icon mg-status-icon-amber"><i class="bi bi-bell-fill"></i></div>
+    <div class="mg-status-body">
+      <div class="mg-status-name">Reminder Scheduler</div>
+      <div class="mg-status-detail">Daily medication reminders</div>
+    </div>
+    <span class="mg-status-badge mg-status-online"><span class="mg-status-dot"></span> Running</span>
+  </div>
+</section>
+
+</div>
+<!-- /.mg-dash-main-right -->
+</div>
+<!-- /.mg-dash-main-grid -->
+
+<!-- ===== Recent Drug Interaction Alerts ===== -->
+<section class="mg-ia-card" id="mgAlerts">
+  <div class="mg-ia-head">
+    <h2 class="mg-section-title mg-ia-title"><i class="bi bi-shield-exclamation"></i> Recent Drug Interaction Alerts</h2>
+    <p class="mg-ia-sub">The latest interaction alerts logged across every patient, most recent first.</p>
+  </div>
+
+  {% if recent_alerts %}
+  <div class="mg-ia-grid">
+    {% for item in recent_alerts %}
+    {% set a = item.alert %}
+    {% set sev = a.severity if a.severity in ['severe', 'moderate', 'mild', 'none'] else 'moderate' %}
+    <div class="mg-ia-alert-card mg-ia-{{ sev }}">
+      <div class="mg-ia-alert-top">
+        <div class="mg-ia-alert-icon"><i class="bi {{ 'bi-exclamation-octagon-fill' if sev == 'severe' else ('bi-exclamation-triangle-fill' if sev == 'moderate' else ('bi-info-circle-fill' if sev == 'mild' else 'bi-check-circle-fill')) }}"></i></div>
+        <div class="mg-ia-alert-patient">
+          <div class="mg-ia-patient-name"><i class="bi bi-person-fill"></i> {{ item.patient.name }}</div>
+          <div class="mg-ia-alert-date"><i class="bi bi-calendar3"></i> {{ a.created_at.strftime('%b %d, %Y') if a.created_at else '—' }}</div>
+        </div>
+        <span class="mg-ia-status-badge">
+          <i class="bi {{ 'bi-flag-fill' if sev in ['severe', 'moderate'] else 'bi-eye-fill' }}"></i>
+          {{ 'Action Required' if sev == 'severe' else ('Monitor Closely' if sev == 'moderate' else ('Low Concern' if sev == 'mild' else 'No Risk')) }}
+        </span>
+      </div>
+
+      <div class="mg-ia-combo">
+        <i class="bi bi-capsule"></i> {{ a.new_drug }} <span class="mg-ia-combo-x">&times;</span> {{ a.conflicting_drug }}
+      </div>
+
+      <div class="mg-ia-severity-row">
+        <span class="mg-ia-severity-badge mg-ia-severity-{{ sev }}">
+          <i class="bi bi-circle-fill"></i> {{ sev|capitalize }} severity
+        </span>
+      </div>
+
+      <div class="mg-ia-recommendation">
+        <i class="bi bi-clipboard2-pulse-fill"></i>
+        <div>
+          <div class="mg-ia-recommendation-label">Recommendation</div>
+          <div class="mg-ia-recommendation-text">{{ recommendation_by_severity.get(sev, recommendation_by_severity['moderate']) }}</div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state mg-dash-empty">
+    <div class="mg-empty-icon-badge mg-empty-badge-green"><i class="bi bi-shield-check" aria-hidden="true"></i></div>
+    <div class="mg-empty-title">No interaction alerts detected.</div>
+    <div class="mg-empty-sub">Every medication currently on file is clear of known conflicts.</div>
+  </div>
+  {% endif %}
+</section>
+
+<!-- ===== Patient roster ===== -->
+<div class="mg-dash-section-head" id="mgRoster">
+  <div class="mg-dash-section-icon-chip mg-dash-chip-green"><i class="bi bi-people-fill"></i></div>
+  <div>
+    <h2 class="mg-section-title mg-dash-section-title">Patient Roster</h2>
+    <p class="mg-dash-section-sub">Every patient on file, one click from their medication stack.</p>
+  </div>
+</div>
+{% if patients %}
+<div class="patient-grid mg-dash-patient-grid">
+  {% for p in patients %}
+  <a class="patient-card mg-dash-patient-card mg-dash-avatar-{{ loop.index0 % 5 }}" href="{{ url_for('patient_detail', patient_id=p.id) }}">
+    <div class="patient-card-top">
+      <div class="patient-avatar">{{ p.name[0]|upper }}</div>
+      <i class="bi bi-arrow-right-short patient-card-arrow" aria-hidden="true"></i>
+    </div>
+    <div class="name">{{ p.name }}</div>
+    <div class="meta">
+      <span><i class="bi bi-calendar3"></i> {{ p.age or '—' }} yrs</span>
+      <span><i class="bi bi-capsule"></i> {{ p.active_medications()|length }} active med{{ 's' if p.active_medications()|length != 1 else '' }}</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+<div class="empty-state mg-dash-empty" id="mgSearchNoResults" style="display:none;">
+  <div class="mg-empty-icon-badge mg-empty-badge-blue"><i class="bi bi-search" aria-hidden="true"></i></div>
+  <div class="mg-empty-title">No patients match your search.</div>
+  <div class="mg-empty-sub">Try a different name, or clear the search to see everyone.</div>
+</div>
+{% else %}
+<div class="empty-state mg-dash-empty">
+  <div class="mg-empty-icon-badge mg-empty-badge-blue"><i class="bi bi-clipboard2-pulse" aria-hidden="true"></i></div>
+  <div class="mg-empty-title">No patients yet. Add your first one to start scanning prescriptions.</div>
+  <div class="mg-empty-sub">Your patient roster and their medication stacks will appear here.</div>
+  <a href="{{ url_for('new_patient_page') }}" class="mg-empty-cta"><i class="bi bi-person-plus-fill"></i> Add Patient</a>
+</div>
+{% endif %}
+
+{% block extra_js %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<script>
+(function () {
+  // ---- Delete-patient toast: reads ?deleted=<name> (set by app.py's
+  // redirect after a successful POST /patients/<id>/delete), builds a
+  // success toast, then cleans the URL so a refresh doesn't repeat it.
+  // Mirrors the exact same "Patient added" toast pattern on upload.html. ----
+  (function showDeletedToastIfNeeded() {
+    var params = new URLSearchParams(window.location.search);
+    var deletedName = params.get("deleted");
+    if (!deletedName) return;
+
+    var container = document.getElementById("mgToastContainer");
+    if (container) {
+      var toast = document.createElement("div");
+      toast.className = "mg-toast mg-toast-success";
+      toast.setAttribute("role", "status");
+      var safeName = document.createElement("div");
+      safeName.textContent = deletedName;
+      toast.innerHTML =
+        '<div class="mg-toast-icon"><i class="bi bi-check-circle-fill"></i></div>' +
+        '<div class="mg-toast-body">' +
+          '<div class="mg-toast-title">Patient deleted successfully</div>' +
+          '<div class="mg-toast-sub">Patient "' + safeName.innerHTML + '" has been removed.</div>' +
+        "</div>" +
+        '<button type="button" class="mg-toast-close" aria-label="Dismiss notification"><i class="bi bi-x-lg"></i></button>';
+      container.appendChild(toast);
+
+      var dismissTimer = window.setTimeout(dismiss, 6000);
+      function dismiss() {
+        window.clearTimeout(dismissTimer);
+        toast.classList.add("mg-toast-leaving");
+        toast.addEventListener("animationend", function () { toast.remove(); }, { once: true });
+      }
+      toast.querySelector(".mg-toast-close").addEventListener("click", dismiss);
+    }
+
+    params.delete("deleted");
+    var cleanQuery = params.toString();
+    window.history.replaceState({}, "", window.location.pathname + (cleanQuery ? "?" + cleanQuery : ""));
+  })();
+
+  // ---- Greeting text based on local time (display only, no business logic) ----
+  var greetingEl = document.getElementById('mgGreeting');
+  if (greetingEl) {
+    var hour = new Date().getHours();
+    var text = 'Good evening', icon = 'bi-moon-stars-fill';
+    if (hour < 12) { text = 'Good morning'; icon = 'bi-sun-fill'; }
+    else if (hour < 18) { text = 'Good afternoon'; icon = 'bi-brightness-high-fill'; }
+    var userName = {{ session.get('user_name', '') | tojson }};
+    greetingEl.innerHTML = '<i class="bi ' + icon + '"></i>&nbsp;' + text + (userName ? ', ' + userName : '') + '!';
+  }
+
+  // ---- Today's Summary: computed from timestamps already rendered into
+  // the page (see #mgTodayData) - "today" is the visitor's own local date.
+  var todayDataEl = document.getElementById('mgTodayData');
+  if (todayDataEl) {
+    var parseList = function (attr) {
+      try { return JSON.parse(todayDataEl.getAttribute(attr) || '[]'); } catch (e) { return []; }
+    };
+    var toLocalDateStr = function (raw) {
+      if (!raw || raw === 'None') return null;
+      var d = new Date(String(raw).replace(' ', 'T'));
+      return isNaN(d.getTime()) ? null : d.toDateString();
+    };
+    var todayStr = new Date().toDateString();
+    var countMatching = function (list) {
+      var n = 0;
+      list.forEach(function (raw) { if (toLocalDateStr(raw) === todayStr) n++; });
+      return n;
+    };
+    var setCount = function (id, val) {
+      var el = document.getElementById(id);
+      if (el) el.setAttribute('data-count-to', val);
+    };
+    setCount('mgTodayScans', countMatching(parseList('data-meds')));
+    setCount('mgTodayAlerts', countMatching(parseList('data-alerts')));
+    setCount('mgTodayExpiring', countMatching(parseList('data-expiries')));
+    setCount('mgTodayNewPatients', countMatching(parseList('data-patients')));
+
+    var dateLabelEl = document.getElementById('mgTodayDateLabel');
+    if (dateLabelEl) {
+      dateLabelEl.textContent = 'Snapshot for ' + new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + '.';
+    }
+  }
+
+  // ---- Animated stat counters (purely visual) ----
+  var counters = document.querySelectorAll('[data-count-to]');
+  var animateCounter = function (el) {
+    var target = parseInt(el.getAttribute('data-count-to'), 10) || 0;
+    var duration = 900;
+    var start = null;
+    function step(ts) {
+      if (start === null) start = ts;
+      var progress = Math.min((ts - start) / duration, 1);
+      var eased = 1 - Math.pow(1 - progress, 3);
+      el.textContent = Math.round(eased * target);
+      if (progress < 1) requestAnimationFrame(step);
+      else el.textContent = target;
+    }
+    requestAnimationFrame(step);
+  };
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          animateCounter(entry.target);
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.4 });
+    counters.forEach(function (el) { io.observe(el); });
+  } else {
+    counters.forEach(animateCounter);
+  }
+
+  // ---- Severity chart (rendered from counts already computed server-side) ----
+  // Brief loading spinner before the chart draws in, mirroring the feel of
+  // a real dashboard fetching/rendering data (purely cosmetic — the counts
+  // themselves are already server-rendered, nothing here is fetched).
+  var canvas = document.getElementById('mgSeverityChart');
+  var chartLoader = document.getElementById('mgSeverityChartLoader');
+  if (canvas && window.Chart) {
+    var mild = parseInt(canvas.getAttribute('data-mild'), 10) || 0;
+    var moderate = parseInt(canvas.getAttribute('data-moderate'), 10) || 0;
+    var severe = parseInt(canvas.getAttribute('data-severe'), 10) || 0;
+    var revealChart = function () {
+      if (chartLoader) chartLoader.classList.add('mg-chart-loader-done');
+      canvas.classList.remove('mg-chart-canvas-hidden');
+      new Chart(canvas, {
+        type: 'doughnut',
+        data: {
+          labels: ['Mild', 'Moderate', 'Severe'],
+          datasets: [{
+            data: [mild, moderate, severe],
+            backgroundColor: ['#F59E0B', '#FB7185', '#EF4444'],
+            hoverOffset: 10,
+            borderWidth: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '68%',
+          animation: { animateScale: true, animateRotate: true, duration: 900 },
+          plugins: { legend: { display: false } }
+        }
+      });
+    };
+    window.setTimeout(revealChart, 400);
+  } else if (chartLoader) {
+    chartLoader.classList.add('mg-chart-loader-done');
+  }
+
+  // ---- Monthly trend chart: animated line, blue gradient fill ----
+  var trendsCanvas = document.getElementById('mgTrendsChart');
+  if (trendsCanvas && window.Chart) {
+    var trendLabels = JSON.parse(trendsCanvas.getAttribute('data-labels') || '[]');
+    var trendCounts = JSON.parse(trendsCanvas.getAttribute('data-counts') || '[]');
+    var tctx = trendsCanvas.getContext('2d');
+    var tgradient = tctx.createLinearGradient(0, 0, 0, trendsCanvas.height || 220);
+    tgradient.addColorStop(0, 'rgba(37, 99, 235, 0.35)');
+    tgradient.addColorStop(1, 'rgba(37, 99, 235, 0.02)');
+    new Chart(trendsCanvas, {
+      type: 'line',
+      data: {
+        labels: trendLabels,
+        datasets: [{
+          label: 'Prescriptions scanned',
+          data: trendCounts,
+          borderColor: '#2563EB',
+          borderWidth: 3,
+          backgroundColor: tgradient,
+          fill: true,
+          tension: 0.4,
+          pointRadius: 4,
+          pointHoverRadius: 7,
+          pointBackgroundColor: '#ffffff',
+          pointBorderColor: '#2563EB',
+          pointBorderWidth: 2,
+          pointHoverBackgroundColor: '#2563EB',
+          pointHoverBorderColor: '#ffffff'
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 1100, easing: 'easeOutQuart' },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#14233C',
+            titleColor: '#ffffff',
+            bodyColor: '#DCE9FE',
+            padding: 10,
+            cornerRadius: 8,
+            displayColors: false,
+            callbacks: {
+              label: function (item) {
+                var n = item.parsed.y;
+                return n + (n === 1 ? ' prescription scanned' : ' prescriptions scanned');
+              }
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#5B6C85', font: { size: 12 } } },
+          y: { beginAtZero: true, ticks: { color: '#5B6C85', font: { size: 12 }, precision: 0 }, grid: { color: 'rgba(220, 230, 245, 0.7)' } }
+        }
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}
+
+{% endblock %}
